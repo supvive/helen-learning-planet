@@ -65,7 +65,7 @@ const ENGLISH_BLOCK_EXERCISE_CACHE_KEY = "english-block-exercise-batches-v1";
 const ENGLISH_BLOCK_SELECTED_PATTERN_KEY = "english-blocks-selected-pattern-id-v1";
 const ENGLISH_BLOCK_SOURCE_FILTER_KEY = "english-blocks-source-filter-v1";
 const APP_METADATA = {
-  version: "v3.9.15",
+  version: "v3.9.16",
   buildId: "2026-08-04T00:00:00+08:00",
   product: "学习星球"
 };
@@ -2757,6 +2757,7 @@ let dictionaryLookupToken = 0;
 let dictionarySearchTimer = 0;
 let generationInFlight = false;
 let englishProgress = loadEnglishProgress();
+let englishRouteNotice = "";
 let englishLessonLibrary = null;
 let englishLessonLibraryLoad = null;
 let colorPlanetCatalog = null;
@@ -2892,9 +2893,21 @@ function bindGlobalKeyboardShortcuts() {
 function getInitialView() {
   const { view } = parseRouteHash();
   if (view) return view;
-  if (location.pathname === "/english-blocks") return "english-blocks";
-  if (location.pathname === "/english-recognition" || location.pathname === "/english-words") return "english";
+  if (isFrozenEnglishPathname(location.pathname)) return "english-planet";
+  if (location.pathname.endsWith("/english-recognition") || location.pathname.endsWith("/english-words")) return "word-recognition";
   return "daily";
+}
+
+const FROZEN_ENGLISH_ROUTES = new Set(["today-english", "letter-course", "english-blocks"]);
+const FROZEN_ENGLISH_PATHNAMES = new Set(["/today-english", "/letter-course", "/english-blocks"]);
+
+function isFrozenEnglishRoute(view) {
+  return FROZEN_ENGLISH_ROUTES.has(String(view || "").replace(/^#/, "").split("?")[0]);
+}
+
+function isFrozenEnglishPathname(pathname) {
+  const value = String(pathname || "");
+  return [...FROZEN_ENGLISH_PATHNAMES].some((path) => value === path || value.endsWith(path));
 }
 
 function parseRouteHash() {
@@ -2911,8 +2924,10 @@ function parseRouteHash() {
 function normalizeStudentRoute(view) {
   return {
     "today-chinese": "chinese-course",
-    "today-english": "letter-course",
+    "today-english": "english-planet",
     "today-art": "color-course",
+    "letter-course": "english-planet",
+    "english-blocks": "english-planet",
     english: "word-recognition",
     "english-recognition": "word-recognition",
     "english-words": "word-recognition"
@@ -2920,12 +2935,13 @@ function normalizeStudentRoute(view) {
 }
 
 function getDomViewId(view) {
+  const normalized = normalizeStudentRoute(view);
   return {
     "chinese-course": "today-chinese",
     "letter-course": "today-english",
     "color-course": "today-art",
     "word-recognition": "english"
-  }[normalizeStudentRoute(view)] || view;
+  }[normalized] || normalized;
 }
 
 function getVisibleRouteForView(view) {
@@ -3286,6 +3302,14 @@ function bindNavigation() {
     const target = event.target.closest("[data-go-view]");
     if (!target) return;
     event.preventDefault();
+    if (target.dataset.englishEntry === "wordbook") {
+      openEnglishWordbook(target.dataset.englishScope);
+      return;
+    }
+    if (target.dataset.englishEntry === "recognition") {
+      openEnglishRecognition();
+      return;
+    }
     if (target.dataset.homeCourseKind) {
       openPlanetHomeCourse(target.dataset.homeCourseKind, target.dataset.homeCourseId, target.dataset.goView);
       return;
@@ -3456,23 +3480,10 @@ function ensureAdaptiveEnglishPrimaryCourse() {
 
 function openPlanetHomeCourse(kind, courseId, view) {
   if (kind === "english") {
-    // Do not let an early click while the sequential diagnostic-pack fetch is
-    // still empty fall through to ensureAdaptiveEnglishPrimaryCourse(), which
-    // would otherwise make the blank home card appear to jump straight to D14.
-    if (!courseId && !getLearningCourseSequence("english").length) return false;
-    const library = getEnglishLessonLibrary();
-    if (library?.lessons?.some((lesson) => lesson.lessonId === courseId)) {
-      state.englishCourseSource = "library";
-      state.selectedEnglishLessonId = courseId;
-      initializeCourseProgress(getActiveEnglishPack());
-    } else if (courseId && isAdaptiveEnglishPack(state.learningPacks?.[courseId]?.data)) {
-      state.selectedEnglishDiagnosticPackId = courseId;
-      state.learningPackSelectionSource = "manual";
-      state.englishCourseSource = "adaptive";
-      initializeCourseProgress(state.learningPacks[courseId].data);
-    } else {
-      state.englishCourseSource = ADAPTIVE_ENGLISH_SHELL_SOURCE;
-    }
+    // The daily card is retained as a planet summary, but frozen courses must
+    // never become an implicit selection or revive a historical lesson.
+    showView("english-planet", true, { skipRouteDateSelection: true });
+    return true;
   } else if (kind === "art") {
     // Legacy home cards may still carry a daily/static course id. Route them
     // to the reference workspace instead of reviving a withdrawn static card.
@@ -3493,11 +3504,16 @@ function openPlanetHomeCourse(kind, courseId, view) {
 
 function showView(view, updateHash = true, options = {}) {
   let visibleRoute = normalizeStudentRoute(view);
-  // A direct #letter-course deep link must obey the same adaptive-first rule
-  // as the home-card and top-navigation actions. Without this guard the
-  // initial render can fall back to the historical Story 3 library before the
-  // user has had a chance to choose an explicit history lesson.
-  if (visibleRoute === "letter-course") ensureAdaptiveEnglishPrimaryCourse();
+  const routeBeforeRender = parseRouteHash();
+  const requestedRoute = String(view || "").replace(/^#/, "").split("?")[0];
+  const frozenEnglishRoute = isFrozenEnglishRoute(requestedRoute) ||
+    isFrozenEnglishRoute(routeBeforeRender.rawView) ||
+    isFrozenEnglishPathname(location.pathname);
+  if (frozenEnglishRoute) {
+    englishRouteNotice = "英语课程与积木英语已暂时下架，已返回字母星球。";
+  } else if (["word-recognition", "learning-records"].includes(visibleRoute)) {
+    englishRouteNotice = "";
+  }
   // A direct #color-course link can point at a withdrawn static lesson saved
   // by an older build. Only a locally generated reference course may open the
   // lesson view; otherwise normalize the link to the reference workspace.
@@ -3518,8 +3534,8 @@ function showView(view, updateHash = true, options = {}) {
   const domView = getDomViewId(visibleRoute);
   const target = $(`#${domView}`) ? domView : "daily";
   const historyMode = typeof updateHash === "string" ? updateHash : updateHash ? "push" : "none";
-  if (!options.skipRouteDateSelection) applyRouteDateSelection();
-  if (!options.skipRouteDateSelection) applyRouteCourseSelection();
+  if (!options.skipRouteDateSelection && !frozenEnglishRoute) applyRouteDateSelection();
+  if (!options.skipRouteDateSelection && !frozenEnglishRoute) applyRouteCourseSelection();
   stopReadAloud();
   if (target !== "english" && "speechSynthesis" in window) speechSynthesis.cancel();
   if (!["english", "english-blocks"].includes(target)) resetExampleDisplayState();
@@ -3531,6 +3547,7 @@ function showView(view, updateHash = true, options = {}) {
   if (["chinese-planet", "english-planet", "art-planet"].includes(target)) renderPlanetPages();
   if (target === "today-chinese") renderChineseLesson();
   if (target === "today-english") renderEnglishLesson();
+  if (target === "english") renderEnglishRecognition();
   if (target === "today-art") renderArtLesson();
   if (target === "learning-records") renderEnglishLearningRecords();
   if (target === "color-work-choice") renderColorWorkChoice();
@@ -3548,7 +3565,9 @@ function showView(view, updateHash = true, options = {}) {
   if (historyMode !== "none") updateBrowserRoute(target, historyMode);
   else {
     const route = parseRouteHash();
-    if ((route.legacy && !(visibleRoute === "letter-course" && route.course)) || (visibleRoute === "letter-course" && !route.course && state.selectedEnglishDiagnosticPackId)) {
+    if (frozenEnglishRoute || isFrozenEnglishPathname(location.pathname)) {
+      updateBrowserRoute("english-planet", "replace");
+    } else if (route.legacy) {
       if (getDomViewId(route.view) === target) updateBrowserRoute(target, "replace");
     }
   }
@@ -3568,10 +3587,12 @@ function getParentView(view) {
     "today-chinese": "chinese-planet",
     "today-english": "english-planet",
     "today-art": "art-planet",
+    "letter-course": "english-planet",
     characters: "chinese-planet",
     wordbook: "chinese-planet",
     dictionary: "chinese-planet",
     english: "english-planet",
+    "word-recognition": "english-planet",
     "english-blocks": "english-planet",
     "learning-records": "english-planet",
     "color-work-choice": "art-planet",
@@ -6339,6 +6360,10 @@ function getEnglishWordWeight(word, progress, recentlyShownIds) {
 function renderEnglishRecognition() {
   const grid = $("#englishWordGrid");
   if (!grid) return;
+  if (englishProgress.settings?.scope === "review") {
+    const settingsPanel = $("#englishSettingsPanel");
+    if (settingsPanel) settingsPanel.hidden = false;
+  }
   const sorted = getWeightedEnglishScopeItems();
   const pageSize = getEnglishPageSize();
   const totalPages = Math.max(1, Math.ceil(sorted.length / pageSize));
@@ -6370,6 +6395,35 @@ function getEnglishTotalPages() {
   return Math.max(1, Math.ceil(getWeightedEnglishScopeItems().length / getEnglishPageSize()));
 }
 
+function openEnglishWordbook(scope = "review") {
+  const requestedScope = String(scope || "review");
+  const validScope = getEnglishScopeOptions().some((option) => option.id === requestedScope) ? requestedScope : "review";
+  englishProgress.settings.scope = validScope;
+  saveEnglishProgress();
+  englishPage = 0;
+  currentEnglishWord = null;
+  resetEnglishExamplePanel();
+  const settingsPanel = $("#englishSettingsPanel");
+  if (settingsPanel) settingsPanel.hidden = true;
+  showView("word-recognition");
+  if (settingsPanel) settingsPanel.hidden = false;
+  renderEnglishSettings();
+  return true;
+}
+
+function openEnglishRecognition() {
+  englishProgress.settings.scope = "all";
+  saveEnglishProgress();
+  refreshEnglishScopeOptions();
+  englishPage = 0;
+  currentEnglishWord = null;
+  resetEnglishExamplePanel();
+  const settingsPanel = $("#englishSettingsPanel");
+  if (settingsPanel) settingsPanel.hidden = true;
+  showView("word-recognition");
+  return true;
+}
+
 function renderEnglishWordCard(word, index = 0) {
   const progress = normalizeProgress(englishProgress.words[word.id], word.id);
   const phoneticVisible = Boolean(englishPhoneticVisible[word.id]);
@@ -6390,7 +6444,6 @@ function renderEnglishWordCard(word, index = 0) {
       </div>
       <div class="mini-actions english-helper-actions">
         <button class="button ghost" data-english-story="${escapeHtml(word.id)}" type="button">原文例句</button>
-        <button class="button ghost" data-english-block="${escapeHtml(word.id)}" type="button">积木例句</button>
         <button class="button ghost" data-english-meaning="${escapeHtml(word.id)}" type="button">查看中文</button>
       </div>
     </article>
@@ -6551,6 +6604,7 @@ function isStablyMastered(progress) {
 }
 
 function needsEnglishReview(progress) {
+  if (isStablyMastered(progress)) return false;
   return progress.unknownCount > 0 || progress.unsureCount >= 2 || progress.lastResult === "unknown";
 }
 
@@ -10468,7 +10522,7 @@ function getEnglishPlanetHomeState() {
       return {
         title: getStudentCourseTitle(pack, "english"),
         routeDay: pack.english?.lesson?.diagnostic?.routeDay || pack.english?.diagnostic?.routeDay || "",
-        route: "letter-course",
+        route: "english-planet",
         courseId: entry.packId,
         progress: getHomeCourseProgress(progress?.english || {}, progress?.english?.steps, steps.length, expectedKeys)
       };
@@ -10495,7 +10549,7 @@ function getEnglishPlanetHomeState() {
     // D14 as a false "latest" course.
     actionText: "课程加载中…",
     actionDisabled: state.builtinLearningPackLoad?.ok !== true,
-    route: "letter-course",
+    route: "english-planet",
     courseId: ""
   };
 }
@@ -10537,7 +10591,7 @@ function emptyPlanetHomeState(kind) {
     progressPercent: 0,
     showProgress: false,
     actionText: "进入星球",
-    route: kind === "art" ? "color-course" : kind === "english" ? "letter-course" : "chinese-course",
+    route: kind === "art" ? "color-course" : kind === "english" ? "english-planet" : "chinese-course",
     courseId: ""
   };
 }
@@ -10579,11 +10633,10 @@ function renderPlanetPages() {
     planetModule("字典", "dictionary", String(getCharacterLibrary().length))
   ]);
   renderPlanetModules("#englishPlanetSummary", [
-    planetModule("字母课程", "letter-course", getPlanetHomeState("english").status),
-    planetModule("单词认读", "word-recognition", String(englishLibrary.length)),
-    planetModule("积木英语", "english-blocks", String(getAllBlockPatterns().length)),
+    planetModule("单词认读", "word-recognition", String(englishLibrary.length), "recognition"),
+    planetModule("英语生词本", "word-recognition", "重点复习", "wordbook", "review"),
     planetModule("学习记录", "learning-records", `${englishRecords.completed}/${englishRecords.total}`)
-  ]);
+  ], englishRouteNotice);
   renderPlanetModules("#artPlanetSummary", [
     planetModule("参考图课程", "color-work-choice", ""),
     planetModule("基础技能", "color-foundation", ""),
@@ -10592,20 +10645,22 @@ function renderPlanetPages() {
   ]);
 }
 
-function planetModule(title, view, meta) {
-  return { title, view, meta };
+function planetModule(title, view, meta, englishEntry = "", englishScope = "") {
+  return { title, view, meta, englishEntry, englishScope };
 }
 
-function renderPlanetModules(selector, modules) {
+function renderPlanetModules(selector, modules, notice = "") {
   const container = $(selector);
   if (!container) return;
-  container.innerHTML = modules.map((module) => `
-    <a class="surface planet-module-card" href="#${escapeHtml(module.view)}" data-go-view="${escapeHtml(module.view)}" aria-label="${escapeHtml(module.title)}">
+  const noticeHtml = notice ? `<div class="pack-load-notice" role="status">${escapeHtml(notice)}</div>` : "";
+  const cardsHtml = modules.map((module) => `
+    <a class="surface planet-module-card" href="#${escapeHtml(module.view)}" data-go-view="${escapeHtml(module.view)}"${module.englishEntry ? ` data-english-entry="${escapeHtml(module.englishEntry)}"` : ""}${module.englishScope ? ` data-english-scope="${escapeHtml(module.englishScope)}"` : ""} aria-label="${escapeHtml(module.title)}">
       <h2>${escapeHtml(module.title)}</h2>
       ${module.meta ? `<span class="planet-module-meta">${escapeHtml(module.meta)}</span>` : ""}
       <span class="planet-module-arrow" aria-hidden="true">→</span>
     </a>
   `).join("");
+  container.innerHTML = noticeHtml + cardsHtml;
 }
 
 function getEnglishLearningRecordsSummary() {
