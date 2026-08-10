@@ -5300,6 +5300,7 @@ textarea:focus {
 }
 
 .english-word-card {
+  position: relative;
   display: grid;
   align-content: start;
   gap: 0;
@@ -5317,6 +5318,7 @@ textarea:focus {
 .english-card-source {
   min-height: 34px;
   margin-bottom: 24px;
+  padding-right: 48px;
   color: var(--muted);
   font-size: 12px;
   font-weight: 700;
