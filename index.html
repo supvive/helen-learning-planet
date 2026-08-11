@@ -5,14 +5,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="helen-api-origin" content="https://helen-learning-planet-api.vercel.app" />
     <title>学习星球 Learning Planet</title>
-    <link rel="stylesheet" href="./styles.css?v=v3.9.18" />
+    <link rel="stylesheet" href="./styles.css?v=v3.9.19" />
   </head>
   <body>
     <div class="ambient" aria-hidden="true"></div>
 
     <header class="topbar">
       <a class="brand" href="#daily" aria-label="学习星球 Learning Planet">
-        <img class="brand-mark" src="./assets/brand/learning-planet-star-page.svg?v=v3.9.18" alt="" width="44" height="44" />
+        <img class="brand-mark" src="./assets/brand/learning-planet-star-page.svg?v=v3.9.19" alt="" width="44" height="44" />
         <span>
           <strong>学习星球</strong>
           <em>Learning Planet</em>
@@ -154,7 +154,6 @@
 
         <div class="surface english-toolbar">
           <div id="englishStats" class="english-stats"></div>
-          <button id="englishSettingsBtn" class="button secondary parent-settings-button" type="button">家长设置</button>
         </div>
 
         <section class="surface english-recognition">
@@ -173,7 +172,7 @@
           <div id="englishWordGrid" class="english-word-grid"></div>
         </section>
 
-        <section id="englishSettingsPanel" class="surface english-settings" hidden>
+        <section id="englishSettingsPanel" class="surface english-settings">
           <div class="section-title">
             <div>
               <p>英语设置 / English Settings</p>
@@ -194,10 +193,6 @@
                 <option value="en-US">美式英语 / en-US</option>
                 <option value="en-GB">英式英语 / en-GB</option>
               </select>
-            </label>
-            <label class="toggle-row">
-              <input id="englishShowChineseToggle" type="checkbox" />
-              显示查看中文按钮 / Show Chinese Button
             </label>
             <button id="englishResetBtn" class="button warning" type="button">重置英语记录</button>
           </div>
@@ -340,11 +335,11 @@
       </section>
     </main>
 
-    <script src="./data/learning-history/helen-recognition-history-v1.js?v=v3.9.18"></script>
-    <script src="./data/learning-packs/builtin-learning-packs.js?v=v3.9.18"></script>
-    <script src="./data/english-libraries/hello-school-32-lesson-library.js?v=v3.9.18"></script>
-    <script src="./data/english-libraries/our-new-year-family-book-revision-b.js?v=v3.9.18"></script>
-    <script src="./data/english-libraries/allen-v3.9.18-team-editorial-examples-approved-v1.js?v=v3.9.18"></script>
-    <script src="./app.js?v=v3.9.18"></script>
+    <script src="./data/learning-history/helen-recognition-history-v1.js?v=v3.9.19"></script>
+    <script src="./data/learning-packs/builtin-learning-packs.js?v=v3.9.19"></script>
+    <script src="./data/english-libraries/hello-school-32-lesson-library.js?v=v3.9.19"></script>
+    <script src="./data/english-libraries/our-new-year-family-book-revision-b.js?v=v3.9.19"></script>
+    <script src="./data/english-libraries/allen-v3.9.18-team-editorial-examples-approved-v1.js?v=v3.9.19"></script>
+    <script src="./app.js?v=v3.9.19"></script>
   </body>
 </html>

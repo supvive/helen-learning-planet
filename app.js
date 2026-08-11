@@ -64,7 +64,7 @@ const ENGLISH_REVIEWED_ALIAS_GROUPS = [
   ["sock", "socks"], ["tiger", "tigers"], ["toy", "toys"], ["family", "families"], ["child", "children"],
   ["foot", "feet"], ["ask", "asks"], ["say", "says"], ["teach", "teaches"], ["look", "looks"],
   ["sit", "sits"], ["stand", "stands"], ["run", "runs"], ["wear", "wears"], ["have", "has"],
-  ["do", "does"], ["be", "is"], ["do", "doing"], ["do", "did"], ["eat", "eating"], ["eat", "ate"]
+  ["do", "does"], ["be", "is"], ["do", "doing"], ["do", "did"], ["eat", "eating"], ["eat", "ate"], ["play", "plays"]
 ];
 const ENGLISH_LEMMA_ALIAS_MAP = new Map(ENGLISH_REVIEWED_ALIAS_GROUPS.map(([lemma, form]) => [form, lemma]));
 const ENGLISH_ALIAS_FORMS_BY_LEMMA = ENGLISH_REVIEWED_ALIAS_GROUPS.reduce((map, [lemma, form]) => {
@@ -85,8 +85,21 @@ function canonicalEnglishWordKey(value) {
 }
 
 function getEnglishFormsForLemma(value) {
-  const lemma = canonicalEnglishWordKey(value);
-  return unique([lemma, ...(ENGLISH_ALIAS_FORMS_BY_LEMMA[lemma] || [])]);
+  const requested = canonicalEnglishWordKey(value);
+  const importedCards = typeof getEnglishWordRecognitionImports === "function"
+    ? getEnglishWordRecognitionImports()
+      .flatMap((entry) => entry.words || [])
+      .filter((card) => {
+        const surfaces = [card.word, ...(card.forms || [])].map((surface) => canonicalEnglishWordKey(surface));
+        return surfaces.includes(requested);
+      })
+    : [];
+  const lemma = canonicalEnglishWordKey(importedCards[0]?.word || requested);
+  const importedForms = typeof getEnglishWordRecognitionImports === "function"
+    ? importedCards
+      .flatMap((card) => card.forms || [])
+    : [];
+  return unique([lemma, ...(ENGLISH_ALIAS_FORMS_BY_LEMMA[lemma] || []), ...importedForms]);
 }
 
 function projectEnglishSource(source) {
@@ -95,14 +108,16 @@ function projectEnglishSource(source) {
 }
 const ENGLISH_PROGRESS_KEY = "english-word-recognition-progress-v2";
 const ENGLISH_PROGRESS_V1_KEY = "english-word-recognition-progress-v1";
+const ENGLISH_WORD_RECOGNITION_IMPORT_SCHEMA = "letter-planet-word-recognition-import/1";
+const ENGLISH_WORD_RECOGNITION_IMPORT_STORAGE_KEY = "letter-planet-word-recognition-imports-v1";
 const ENGLISH_BLOCK_EXAMPLE_CACHE_KEY = "english-block-example-cache-v1";
 const ENGLISH_BLOCKS_PROGRESS_KEY = "english-blocks-progress-v1";
 const ENGLISH_BLOCK_EXERCISE_CACHE_KEY = "english-block-exercise-batches-v1";
 const ENGLISH_BLOCK_SELECTED_PATTERN_KEY = "english-blocks-selected-pattern-id-v1";
 const ENGLISH_BLOCK_SOURCE_FILTER_KEY = "english-blocks-source-filter-v1";
 const APP_METADATA = {
-  version: "v3.9.18",
-  buildId: "2026-08-04T00:00:00+08:00",
+  version: "v3.9.19",
+  buildId: "2026-08-12T00:00:00+08:00",
   product: "学习星球"
 };
 const ENGLISH_BLOCK_EXAMPLE_LEVEL = APP_METADATA.version;
@@ -3616,8 +3631,7 @@ function showView(view, updateHash = true, options = {}) {
   if (!options.skipRouteDateSelection && !frozenEnglishRoute) applyRouteDateSelection();
   if (!options.skipRouteDateSelection && !frozenEnglishRoute) applyRouteCourseSelection();
   stopReadAloud();
-  if (target !== "english" && "speechSynthesis" in window) speechSynthesis.cancel();
-  if (!["english", "english-blocks"].includes(target)) resetExampleDisplayState();
+  if (target !== "english") resetEnglishExamplePanel();
   const activeNavView = getTopNavigationView(target);
   $$(".nav a").forEach((item) => item.classList.toggle("active", item.dataset.view === activeNavView));
   $$(".view").forEach((section) => section.classList.toggle("active", section.id === target));
@@ -4014,10 +4028,6 @@ function bindCharacterPractice() {
 
 function bindEnglishRecognition() {
   refreshEnglishScopeOptions();
-  $("#englishSettingsBtn").addEventListener("click", () => {
-    $("#englishSettingsPanel").hidden = !$("#englishSettingsPanel").hidden;
-    renderEnglishSettings();
-  });
   $("#firstEnglishBtn").addEventListener("click", () => {
     englishPage = 0;
     resetEnglishExamplePanel();
@@ -4043,6 +4053,7 @@ function bindEnglishRecognition() {
     const word = englishLibrary.find((item) => item.id === wordId);
     if (!word) return;
     const cardIndex = Number(target.closest("[data-english-card-index]")?.dataset.englishCardIndex ?? -1);
+    closeEnglishExamplePanelForWord(word.id);
     selectedEnglishCardId = word.id;
     currentEnglishWord = word;
     if (target.dataset.englishStar) {
@@ -4060,6 +4071,7 @@ function bindEnglishRecognition() {
   $("#englishExamplePanel").addEventListener("click", (event) => {
     const target = event.target.closest("[data-story-example-prev], [data-story-example-next], [data-example-text], [data-example-phonetics], [data-example-translation], [data-block-example-refresh]");
     if (!target) return;
+    event.stopPropagation();
     if (target.dataset.storyExamplePrev) moveStoryExample(-1);
     if (target.dataset.storyExampleNext) moveStoryExample(1);
     if (target.dataset.exampleText) toggleExamplePhonetics("english");
@@ -4076,11 +4088,6 @@ function bindEnglishRecognition() {
   $("#englishVoiceSelect").addEventListener("change", (event) => {
     englishProgress.settings.voiceLang = event.target.value;
     saveEnglishProgress();
-  });
-  $("#englishShowChineseToggle").addEventListener("change", (event) => {
-    englishProgress.settings.showChineseButton = event.target.checked;
-    saveEnglishProgress();
-    renderEnglishRecognition();
   });
   $("#englishResetBtn").addEventListener("click", resetEnglishProgress);
 }
@@ -5827,14 +5834,17 @@ function getExamplesByWord(word) {
   const normalized = canonicalEnglishWordKey(word?.normalized || word?.text || word);
   const ids = unique(getEnglishFormsForLemma(normalized).flatMap((form) => WORD_EXAMPLE_INDEX[form] || []));
   const byId = new Map(ALL_SOURCE_EXAMPLES.map((example) => [example.id, example]));
+  const imported = getEnglishWordRecognitionImportExamplesForWord(normalized);
   const priority = { story_primary_school: 1, story_kindergarten: 2, story_zoo: 3 };
-  return ids
+  return [...ids
     .map((id) => byId.get(id))
     .filter(Boolean)
+    , ...imported]
     .sort((a, b) => {
       const bodyPriority = (a.kind === "body" ? 0 : 1) - (b.kind === "body" ? 0 : 1);
       return bodyPriority || (priority[a.sourceId] || 9) - (priority[b.sourceId] || 9) || a.order - b.order;
-    });
+    })
+    .filter((example, index, examples) => examples.findIndex((item) => item.id === example.id) === index);
 }
 
 function getStoryExamplesForWord(word) {
@@ -5843,6 +5853,71 @@ function getStoryExamplesForWord(word) {
 
 function getExampleIdsByWord(word) {
   return getExamplesByWord(word).map((example) => example.id);
+}
+
+function getEnglishWordRecognitionImportRegistry() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(ENGLISH_WORD_RECOGNITION_IMPORT_STORAGE_KEY) || "{}");
+    const imports = parsed?.imports;
+    if (!imports || typeof imports !== "object" || Array.isArray(imports)) return { version: 1, imports: {} };
+    return { version: 1, imports };
+  } catch {
+    return { version: 1, imports: {} };
+  }
+}
+
+function getEnglishWordRecognitionImports() {
+  return Object.values(getEnglishWordRecognitionImportRegistry().imports || {})
+    .filter((entry) => entry && typeof entry === "object" && entry.schemaVersion === ENGLISH_WORD_RECOGNITION_IMPORT_SCHEMA);
+}
+
+function getEnglishWordRecognitionImportExamplesForWord(word) {
+  const target = canonicalEnglishWordKey(word);
+  const examples = [];
+  getEnglishWordRecognitionImports().forEach((entry) => {
+    (entry.words || []).forEach((card) => {
+      if (canonicalEnglishWordKey(card.word) !== target) return;
+      (card.examples || []).forEach((example, index) => {
+        examples.push({
+          id: `word-recognition:${entry.importId}:${card.word}:${index + 1}`,
+          sourceId: entry.source.id,
+          sourceTitle: entry.source.label,
+          sourceType: "word_recognition_import",
+          exampleType: "ai",
+          kind: "ai",
+          order: index + 1,
+          english: example.english,
+          chinese: example.chinese,
+          lemma: example.lemma || card.word,
+          surface: example.surface || "",
+          normalizedTokens: tokenizeEnglishSentence(example.english)
+        });
+      });
+    });
+  });
+  return examples.filter((example, index, all) => all.findIndex((item) => `${item.english}\u0000${item.chinese}` === `${example.english}\u0000${example.chinese}`) === index);
+}
+
+function getEnglishWordRecognitionImportPronunciation(word) {
+  const target = canonicalEnglishWordKey(word);
+  let pronunciation = null;
+  getEnglishWordRecognitionImports().forEach((entry) => {
+    (entry.words || []).forEach((card) => {
+      if (canonicalEnglishWordKey(card.word) === target) pronunciation = card.pronunciation || pronunciation;
+    });
+  });
+  return pronunciation;
+}
+
+function getEnglishExampleSurfacesForLemma(word) {
+  const target = canonicalEnglishWordKey(word);
+  return unique([
+    target,
+    ...getEnglishFormsForLemma(target),
+    ...getEnglishWordRecognitionImports().flatMap((entry) => (entry.words || [])
+      .filter((card) => canonicalEnglishWordKey(card.word) === target)
+      .flatMap((card) => [card.word, ...(card.forms || [])]))
+  ]);
 }
 
 function getExamplesByPattern(patternId) {
@@ -5864,19 +5939,23 @@ function getExamplesByPattern(patternId) {
 
 function getEnglishExampleTypeLabel(example) {
   if (example?.exampleType === "textbook_original") return "教材原句";
-  if (example?.exampleType === "team_editorial_exercise") return "团队编辑例句";
+  if (["ai", "team_editorial_exercise"].includes(example?.exampleType) || example?.sourceType === "word_recognition_import") return "AI例句";
   return "Story 原句";
 }
 
 function getEnglishExampleSurface(example, word) {
   const target = canonicalEnglishWordKey(word?.normalized || word?.text || word);
-  if (example?.surface && canonicalEnglishWordKey(example.surface) === target) return example.surface;
+  if (example?.surface && example?.lemma && canonicalEnglishWordKey(example.lemma) === target) return example.surface;
+  if (example?.surface && getEnglishExampleSurfacesForLemma(target).some((surface) => normalizeEnglishText(surface) === normalizeEnglishText(example.surface))) return example.surface;
   if (target.includes(" ")) {
-    const phrase = target.split(" ").map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+");
-    return String(example?.english || "").match(new RegExp(`\\b${phrase}\\b`, "i"))?.[0] || "";
+    const phrases = getEnglishExampleSurfacesForLemma(target)
+      .filter((surface) => surface.includes(" "))
+      .sort((a, b) => b.length - a.length)
+      .map((surface) => surface.split(" ").map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+"));
+    return String(example?.english || "").match(new RegExp(`\\b(?:${phrases.join("|")})\\b`, "i"))?.[0] || "";
   }
   return (String(example?.english || "").match(/[A-Za-z]+(?:[’'][A-Za-z]+)?/g) || [])
-    .find((surface) => canonicalEnglishWordKey(surface) === target) || "";
+    .find((surface) => getEnglishExampleSurfacesForLemma(target).some((candidate) => normalizeEnglishText(candidate) === normalizeEnglishText(surface))) || "";
 }
 
 function doesExampleMatchPattern(example, patternId) {
@@ -5917,6 +5996,10 @@ function resetEnglishExamplePanel() {
   if ("speechSynthesis" in window) speechSynthesis.cancel();
 }
 
+function closeEnglishExamplePanelForWord(wordId) {
+  if (currentEnglishWord?.id !== wordId) resetEnglishExamplePanel();
+}
+
 function showStoryExample(word = currentEnglishWord) {
   currentEnglishWord = word;
   selectedEnglishCardId = word?.id || "";
@@ -5943,7 +6026,7 @@ function renderStoryExamplePanel() {
     prevAttr: "data-story-example-prev",
     nextAttr: "data-story-example-next",
     emptyTitle: "该词目前没有录入可核对的原文例句",
-    emptyHint: "当前等待已审核的团队编辑例句资产",
+    emptyHint: "当前等待已审核的 AI 例句资产",
     currentWord: currentEnglishWord.normalized,
     phoneticsVisible: englishExamplePhoneticsVisible,
     translationVisible: englishExampleTranslationVisible
@@ -5961,11 +6044,14 @@ function renderSourceExampleCarousel({ label, examples, index, prevAttr, nextAtt
   const item = examples[index] || examples[0];
   const canMove = examples.length > 1;
   const typeLabel = getEnglishExampleTypeLabel(item);
+  const provenance = item.sourceType === "story" || item.exampleType === "textbook_original"
+    ? `${typeLabel} · ${item.sourceTitle || item.storyTitle || label}`
+    : typeLabel;
   const surface = getEnglishExampleSurface(item, currentWord);
   const canonicalWord = canonicalEnglishWordKey(currentWord);
   return `
     <div class="source-carousel-top">
-      <span>${escapeHtml(typeLabel)} · ${escapeHtml(item.sourceTitle || item.storyTitle || label)}</span>
+      <span>${escapeHtml(provenance)}</span>
       <strong>${index + 1} / ${examples.length}</strong>
     </div>
     <div class="source-carousel-row">
@@ -5986,13 +6072,18 @@ function renderSourceExampleCarousel({ label, examples, index, prevAttr, nextAtt
 function highlightExampleWord(sentence, currentWord) {
   if (!currentWord) return escapeHtml(sentence || "");
   const normalized = canonicalEnglishWordKey(currentWord);
+  const surfaces = new Set(getEnglishExampleSurfacesForLemma(normalized).map((surface) => normalizeEnglishText(surface)));
   if (normalized.includes(" ")) {
     const escaped = escapeHtml(sentence || "");
-    const pattern = new RegExp(normalized.split(" ").map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+"), "gi");
+    const phrases = [...surfaces]
+      .filter((surface) => surface.includes(" "))
+      .sort((a, b) => b.length - a.length)
+      .map((surface) => surface.split(" ").map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+"));
+    const pattern = new RegExp(`\\b(?:${phrases.join("|")})\\b`, "gi");
     return escaped.replace(pattern, (match) => `<mark class="example-highlight">${match}</mark>`);
   }
   const parts = String(sentence || "").split(/([A-Za-z]+(?:[’'][A-Za-z]+)?)/g);
-  return parts.map((part) => canonicalEnglishWordKey(part) === normalized
+  return parts.map((part) => canonicalEnglishWordKey(part) === normalized || surfaces.has(normalizeEnglishText(part))
     ? `<mark class="example-highlight">${escapeHtml(part)}</mark>`
     : escapeHtml(part)
   ).join("");
@@ -6023,7 +6114,7 @@ function getSentencePhoneticTokens(sentence) {
 
 function getReliableEnglishPhonetic(word) {
   const normalized = normalizeEnglishWord(word);
-  const entry = ENGLISH_PRONUNCIATIONS[normalized];
+  const entry = getEnglishWordRecognitionImportPronunciation(normalized) || ENGLISH_PRONUNCIATIONS[normalized];
   const phonetic = (englishProgress.settings?.voiceLang || "en-US") === "en-GB" ? entry?.ipaUK || entry?.ipaUS || "" : entry?.ipaUS || entry?.ipaUK || "";
   return phonetic || makeReadablePhoneticFallback(normalized);
 }
@@ -6257,12 +6348,13 @@ function buildEnglishWordLibrary() {
     { source: "prior_lessons", words: PRIOR_LESSON_WORDS, baseWeight: 3 },
     ...getDynamicEnglishSourceGroups(),
     ...getBeijingTextbookSourceGroups(),
-    { source: "grade_one_core", words: GRADE_ONE_CORE_WORDS, baseWeight: 1 }
+    { source: "grade_one_core", words: GRADE_ONE_CORE_WORDS, baseWeight: 1 },
+    ...getEnglishWordRecognitionImportSourceGroups()
   ];
   const byWord = new Map();
   sourceGroups.forEach((group) => {
     group.words.forEach((raw) => {
-      const rawText = typeof raw === "string" ? raw : raw.text || raw.id;
+      const rawText = typeof raw === "string" ? raw : raw.text || raw.word || raw.id;
       const normalized = typeof raw === "string" ? normalizeEnglishWord(rawText) : raw.normalized || normalizeEnglishWord(rawText);
       if (!normalized) return;
       const canonicalId = canonicalEnglishWordKey(normalized);
@@ -6278,6 +6370,8 @@ function buildEnglishWordLibrary() {
         forms: [],
         surfaceForms: [],
         exampleIds: getExampleIdsByWord(canonicalId),
+        examples: [],
+        sourceLabels: {},
         chinese: dynamicMeaning || getEnglishMeaning(canonicalId),
         baseWeight: group.baseWeight
       };
@@ -6290,6 +6384,13 @@ function buildEnglishWordLibrary() {
       if (surface && !next.surfaceForms.includes(surface)) next.surfaceForms.push(surface);
       next.exposureBySource ||= {};
       if (visibleSource && !next.sources.includes(visibleSource)) next.sources.push(visibleSource);
+      if (group.sourceLabel || raw.sourceLabel) {
+        next.sourceLabels ||= {};
+        next.sourceLabels[visibleSource] = group.sourceLabel || raw.sourceLabel;
+      }
+      if (Array.isArray(raw.forms)) raw.forms.forEach((form) => {
+        if (form && !next.forms.includes(form)) next.forms.push(form);
+      });
       next.baseWeight = Math.max(next.baseWeight, group.baseWeight);
       next.chinese = dynamicMeaning || next.chinese || getEnglishMeaning(canonicalId);
       if (typeof raw !== "string") {
@@ -6300,6 +6401,17 @@ function buildEnglishWordLibrary() {
         next.sourceSentenceId = raw.sourceSentenceId || next.sourceSentenceId || "";
         next.exposureStatus = raw.exposureStatus || next.exposureStatus || "";
         if (raw.exposureStatus && visibleSource) next.exposureBySource[visibleSource] = raw.exposureStatus;
+        if (raw.pronunciation) {
+          next.pronunciation = {
+            ipaUS: raw.pronunciation.ipaUS || next.pronunciation?.ipaUS || "",
+            ipaUK: raw.pronunciation.ipaUK || next.pronunciation?.ipaUK || ""
+          };
+        }
+        if (Array.isArray(raw.examples)) next.examples.push(...raw.examples);
+        if (raw.importId) {
+          next.importIds ||= [];
+          if (!next.importIds.includes(raw.importId)) next.importIds.push(raw.importId);
+        }
       }
       byWord.set(canonicalId, next);
     });
@@ -6309,6 +6421,8 @@ function buildEnglishWordLibrary() {
     rawIds: unique(word.rawIds || []),
     forms: unique(word.forms || []),
     surfaceForms: unique(word.surfaceForms || []),
+    examples: [...new Map((word.examples || []).map((example) => [`${example.english}\u0000${example.chinese}`, example])).values()],
+    aiExamples: [...new Map((word.examples || []).map((example) => [`${example.english}\u0000${example.chinese}`, example])).values()],
     exampleIds: getExampleIdsByWord(word.normalized),
     learningStatus: getEnglishLearningStatus(word.sources)
   })).sort((a, b) => {
@@ -6368,6 +6482,22 @@ function getDynamicEnglishSourceGroups() {
     groups[source].words.push(item);
   });
   return Object.values(groups);
+}
+
+function getEnglishWordRecognitionImportSourceGroups() {
+  return getEnglishWordRecognitionImports().map((entry) => ({
+    source: entry.source.id,
+    sourceLabel: entry.source.label,
+    words: (entry.words || []).map((card) => ({
+      ...card,
+      text: card.word,
+      normalized: card.word,
+      sourceLabel: entry.source.label,
+      importId: entry.importId,
+      importTitle: entry.title
+    })),
+    baseWeight: 7
+  }));
 }
 
 function getBeijingTextbookSourceGroups() {
@@ -6436,7 +6566,7 @@ function loadEnglishProgress() {
       dailyStats: parsed.dailyStats || {},
       settings: { ...fallback.settings, ...(parsed.settings || {}) }
     };
-    if (["learned_learning", "learned", "learning", "preview", "mastered", "stories_core"].includes(migrated.settings.scope)) migrated.settings.scope = "all";
+    if (["today_pack", "daily_pack", "learned_learning", "learned", "learning", "preview", "mastered", "stories_core"].includes(migrated.settings.scope)) migrated.settings.scope = "all";
     return migrated;
   } catch {
     return fallback;
@@ -6453,7 +6583,6 @@ function makeEnglishProgress() {
     recentlyShownIds: [],
     dailyStats: {},
     settings: {
-      showChineseButton: true,
       voiceLang: "en-US",
       scope: "all"
     }
@@ -6586,7 +6715,6 @@ function refreshEnglishScopeOptions() {
 function getEnglishScopeOptions() {
   return [
     { id: "all", label: "全部词汇", group: "current" },
-    { id: "today_pack", label: "本课内容", group: "current" },
     { id: "stories_all", label: "全部 Story", group: "sources" },
     { id: "story_zoo", label: "Story 1 · ZOO", group: "sources" },
     { id: "story_kindergarten", label: "Story 2 · Kindergarten", group: "sources" },
@@ -6638,10 +6766,6 @@ function getEnglishReviewCollections() {
 function getEnglishScopeItems() {
   const scope = englishProgress.settings?.scope || "all";
   if (scope === "all") return englishLibrary;
-  if (scope === "today_pack") {
-    const ids = getTodayPackWordIds();
-    return englishLibrary.filter((word) => ids.has(word.id));
-  }
   if (scope === "stories_all") return englishLibrary.filter((word) => word.sources.some((source) => source.startsWith("story_")));
   if (scope === "review" || scope === "recent_unknown" || scope === "recent_unsure") return getEnglishReviewCollections()[scope];
   if (scope === "wordbook") {
@@ -6718,10 +6842,7 @@ function openEnglishWordbook(scope = "wordbook") {
   englishPage = 0;
   currentEnglishWord = null;
   resetEnglishExamplePanel();
-  const settingsPanel = $("#englishSettingsPanel");
-  if (settingsPanel) settingsPanel.hidden = true;
   showView("word-recognition");
-  if (settingsPanel) settingsPanel.hidden = false;
   renderEnglishSettings();
   return true;
 }
@@ -6733,8 +6854,6 @@ function openEnglishRecognition() {
   englishPage = 0;
   currentEnglishWord = null;
   resetEnglishExamplePanel();
-  const settingsPanel = $("#englishSettingsPanel");
-  if (settingsPanel) settingsPanel.hidden = true;
   showView("word-recognition");
   return true;
 }
@@ -6750,7 +6869,7 @@ function renderEnglishWordCard(word, index = 0) {
   return `
     <article class="english-word-card ${selectedEnglishCardId === word.id ? "selected" : ""}" data-english-card-index="${index}" data-english-card-id="${escapeHtml(word.id)}">
       <button class="star english-word-star" data-english-star="${escapeHtml(word.id)}" aria-label="${inWordbook ? "移出生词本" : "加入生词本"}" aria-pressed="${inWordbook}" type="button">${inWordbook ? "★" : "☆"}</button>
-      <div class="english-card-source" data-english-source-count="${Math.max(0, sourceLabels.length - 1)}" title="${escapeHtml(sourceLabels.join(" · "))}">${escapeHtml(sourceLabel)}</div>
+      <div class="english-card-source" title="${escapeHtml(sourceLabels.join(" · "))}">${escapeHtml(sourceLabel)}</div>
       <div class="english-word-area">
         <button class="english-card-word" data-english-word="${escapeHtml(word.id)}" type="button">${escapeHtml(word.text)}</button>
         ${surfaceForms.length ? `<small class="english-card-forms">原文词形：${escapeHtml(surfaceForms.join("、"))}</small>` : ""}
@@ -6779,7 +6898,7 @@ function toggleEnglishPhonetic(word, cardIndex = -1) {
 }
 
 function getEnglishPhonetic(word) {
-  const entry = ENGLISH_PRONUNCIATIONS[word.normalized];
+  const entry = word.pronunciation || getEnglishWordRecognitionImportPronunciation(word.normalized) || ENGLISH_PRONUNCIATIONS[word.normalized];
   if (entry) {
     return (englishProgress.settings?.voiceLang || "en-US") === "en-GB" ? entry.ipaUK || entry.ipaUS : entry.ipaUS || entry.ipaUK;
   }
@@ -6936,11 +7055,10 @@ function needsEnglishReview(progress) {
 }
 
 function renderEnglishSettings() {
-  if (!$("#englishSettingsPanel") || $("#englishSettingsPanel").hidden) return;
+  if (!$("#englishSettingsPanel")) return;
   refreshEnglishScopeOptions();
   $("#englishScopeSelect").value = englishProgress.settings?.scope || "all";
   $("#englishVoiceSelect").value = englishProgress.settings?.voiceLang || "en-US";
-  $("#englishShowChineseToggle").checked = englishProgress.settings?.showChineseButton !== false;
   const collections = getEnglishReviewCollections();
   const review = collections.review.slice(0, 16);
   const recentUnknown = collections.recent_unknown.slice(0, 10);
@@ -6981,13 +7099,11 @@ function resetEnglishProgress() {
 
 function getEnglishSourceLabel(word) {
   const labels = getEnglishSourceLabels(word);
-  if (labels.length <= 1) return labels[0] || "英语词库";
-  return `${labels[0]} +${labels.length - 1} 个来源`;
+  return labels.join(" · ") || "英语词库";
 }
 
 function getEnglishSourceLabels(word) {
   const labels = {
-    daily_pack: "本课内容",
     story_primary_school: "Hello, School!",
     story_kindergarten: "Kindergarten",
     story_zoo: "ZOO",
@@ -6998,10 +7114,11 @@ function getEnglishSourceLabels(word) {
     historical_age5_6_pdf: "5岁单词本"
   };
   return unique((word.sources || []).map((source) => {
-    if (source.startsWith("daily_pack:")) return "本课内容";
+    if (word.sourceLabels?.[source]) return word.sourceLabels[source];
+    if (source.startsWith("daily_pack:")) return "";
     if (source.startsWith("english_library:")) return "Hello, School!";
     if (source === "prior_lessons") return "";
-    return labels[source] || getTextbookSourceLabel(source) || source;
+    return labels[source] || getTextbookSourceLabel(source) || "";
   }).filter(Boolean));
 }
 
@@ -7905,10 +8022,27 @@ function confirmLearningPackImport(options = {}) {
     $("#packStatus").textContent = "请先检查学习包 / Check first";
     return;
   }
+  if (pendingLearningPackPreview.vocabularyOnly) {
+    const preview = pendingLearningPackPreview;
+    const result = importLearningPack(preview.pack, preview);
+    englishProgress.settings.scope = "all";
+    saveEnglishProgress();
+    renderLearningPackSuccess(preview.pack, result);
+    refreshEnglishScopeOptions();
+    renderEnglishRecognition();
+    $("#learningPackInput").value = "";
+    $("#packStatus").textContent = `已导入词卡：新增 ${result.added}，更新 ${result.updated}，移除 ${result.removed || 0}，保持 ${result.unchanged} / Imported`;
+    pendingLearningPackPreview = null;
+    if (options.autoNavigate) {
+      $("#packPreviewPanel").hidden = true;
+      showView("word-recognition", true, { skipRouteDateSelection: true });
+    }
+    return result;
+  }
   const result = importLearningPack(pendingLearningPackPreview.pack, pendingLearningPackPreview);
   saveState();
   englishLibrary = buildEnglishWordLibrary();
-  englishProgress.settings.scope = "today_pack";
+  englishProgress.settings.scope = "all";
   saveEnglishProgress();
   refreshEnglishScopeOptions();
   generatePracticeFromLearningPack(pendingLearningPackPreview.pack, result);
@@ -7979,6 +8113,7 @@ function parseLearningPackInput(raw) {
   })) {
     throw new Error("Oxford A1 提醒系统从零重建版仍在 E-01 至 E-17 全维度质量审核中，当前候选包保持零写入，不能导入公开课程。");
   }
+  if (isEnglishWordRecognitionImport(parsed)) return validateEnglishWordRecognitionImport(parsed);
   if (isLetterPlanetTaskSystemPack(parsed)) return validateLetterPlanetTaskSystemPack(parsed);
   return validateLearningPack(parsed);
 }
@@ -8046,6 +8181,228 @@ function findJsonObjectCandidates(text) {
     }
   }
   return candidates;
+}
+
+function isEnglishWordRecognitionImport(value) {
+  return Boolean(value && typeof value === "object" && !Array.isArray(value) && value.schemaVersion === ENGLISH_WORD_RECOGNITION_IMPORT_SCHEMA);
+}
+
+function normalizeEnglishImportSurface(value) {
+  return String(value || "")
+    .normalize("NFKC")
+    .replaceAll("’", "'")
+    .replaceAll("‘", "'")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function isValidEnglishImportSurface(value) {
+  return /^[a-z]+(?:'[a-z]+)?(?: [a-z]+(?:'[a-z]+)?)*$/.test(String(value || ""));
+}
+
+function hasCompleteEnglishSurface(sentence, surface) {
+  const sentenceTokens = tokenizeEnglishSentence(sentence);
+  const surfaceTokens = tokenizeEnglishSentence(surface);
+  if (!surfaceTokens.length || surfaceTokens.length > sentenceTokens.length) return false;
+  for (let start = 0; start <= sentenceTokens.length - surfaceTokens.length; start += 1) {
+    if (surfaceTokens.every((token, offset) => sentenceTokens[start + offset] === token)) return true;
+  }
+  return false;
+}
+
+function validateImportObjectKeys(value, allowed, path, errors) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    errors.push(`${path} 必须是对象。`);
+    return false;
+  }
+  Object.keys(value).filter((key) => !allowed.includes(key)).forEach((key) => errors.push(`${path}.${key} 不是协议字段。`));
+  return true;
+}
+
+function normalizeImportText(value, path, errors, maxLength) {
+  if (typeof value !== "string") {
+    errors.push(`${path} 必须是字符串。`);
+    return "";
+  }
+  const normalized = value.normalize("NFKC").replaceAll("’", "'").replaceAll("‘", "'").trim();
+  if (!normalized) errors.push(`${path} 不能为空。`);
+  if (normalized.length > maxLength) errors.push(`${path} 过长。`);
+  if (/[[\]{}<>]|[\u0000-\u001F]/.test(normalized)) errors.push(`${path} 含有非法字符。`);
+  return normalized;
+}
+
+function isValidImportedIpa(value, word) {
+  const text = String(value || "").trim();
+  if (!text) return false;
+  if (!/^\/[^/\r\n]+\/$/.test(text) && !/^\[[^\]\r\n]+\]$/.test(text)) return false;
+  const body = text.slice(1, -1).trim();
+  if (!body || /^[a-z]+(?:\s+[a-z]+)*$/i.test(body)) return false;
+  return canonicalEnglishWordKey(body) !== word;
+}
+
+function validateEnglishWordRecognitionImport(input) {
+  const errors = [];
+  const source = structuredCloneSafe(input);
+  const topKeys = ["schemaVersion", "importId", "title", "source", "words"];
+  if (!validateImportObjectKeys(source, topKeys, "词卡导入", errors)) return throwWordRecognitionImportError(errors);
+  if (source.schemaVersion !== ENGLISH_WORD_RECOGNITION_IMPORT_SCHEMA) errors.push(`schemaVersion 必须是 ${ENGLISH_WORD_RECOGNITION_IMPORT_SCHEMA}。`);
+  const importId = normalizeImportText(source.importId, "importId", errors, 80);
+  if (importId && !/^[A-Za-z0-9][A-Za-z0-9._:-]{2,79}$/.test(importId)) errors.push("importId 格式不合理。");
+  const title = normalizeImportText(source.title, "title", errors, 80);
+
+  const sourceKeys = ["id", "label"];
+  const sourceOk = validateImportObjectKeys(source.source, sourceKeys, "source", errors);
+  const sourceId = sourceOk ? normalizeImportText(source.source.id, "source.id", errors, 64).toLowerCase() : "";
+  const sourceLabel = sourceOk ? normalizeImportText(source.source.label, "source.label", errors, 80) : "";
+  if (sourceId && !/^[a-z0-9][a-z0-9_-]{1,63}$/.test(sourceId)) errors.push("source.id 必须是小写机器 ID。");
+  if (sourceId && /^(daily_pack|story_|english_library|beijing_|grade_one_core)/.test(sourceId)) errors.push("source.id 不能冒充课程或官方来源。");
+
+  if (!Array.isArray(source.words) || !source.words.length) {
+    errors.push("words 必须是非空数组。");
+  }
+  const normalizedWords = [];
+  const seenWords = new Set();
+  (Array.isArray(source.words) ? source.words : []).forEach((item, index) => {
+    const path = `words[${index}]`;
+    const allowed = ["word", "meaningZh", "pronunciation", "forms", "examples"];
+    if (!validateImportObjectKeys(item, allowed, path, errors)) return;
+    const rawWord = normalizeEnglishImportSurface(normalizeImportText(item.word, `${path}.word`, errors, 80));
+    if (rawWord && !isValidEnglishImportSurface(rawWord)) errors.push(`${path}.word 必须是英文 lemma 或固定英文短语。`);
+    const word = rawWord ? canonicalEnglishWordKey(rawWord) : "";
+    if (word && seenWords.has(word)) errors.push(`${path}.word 与其他词卡 canonical 重复。`);
+    if (word) seenWords.add(word);
+    const meaningZh = normalizeImportText(item.meaningZh, `${path}.meaningZh`, errors, 120);
+
+    const pronunciationKeys = ["ipaUS", "ipaUK"];
+    const pronunciationOk = validateImportObjectKeys(item.pronunciation, pronunciationKeys, `${path}.pronunciation`, errors);
+    if (pronunciationOk && !Object.prototype.hasOwnProperty.call(item.pronunciation, "ipaUS")) errors.push(`${path}.pronunciation.ipaUS 必须存在。`);
+    if (pronunciationOk && !Object.prototype.hasOwnProperty.call(item.pronunciation, "ipaUK")) errors.push(`${path}.pronunciation.ipaUK 必须存在。`);
+    const ipaUS = pronunciationOk && typeof item.pronunciation.ipaUS === "string" ? item.pronunciation.ipaUS.trim() : "";
+    const ipaUK = pronunciationOk && typeof item.pronunciation.ipaUK === "string" ? item.pronunciation.ipaUK.trim() : "";
+    if (pronunciationOk && item.pronunciation.ipaUS != null && typeof item.pronunciation.ipaUS !== "string") errors.push(`${path}.pronunciation.ipaUS 必须是字符串。`);
+    if (pronunciationOk && item.pronunciation.ipaUK != null && typeof item.pronunciation.ipaUK !== "string") errors.push(`${path}.pronunciation.ipaUK 必须是字符串。`);
+    if (ipaUS && !isValidImportedIpa(ipaUS, word)) errors.push(`${path}.pronunciation.ipaUS 不是可核对的 IPA。`);
+    if (ipaUK && !isValidImportedIpa(ipaUK, word)) errors.push(`${path}.pronunciation.ipaUK 不是可核对的 IPA。`);
+    if (!ipaUS && !ipaUK) errors.push(`${path}.pronunciation 至少需要一个 IPA 音标。`);
+
+    const forms = [];
+    if (!Array.isArray(item.forms)) {
+      errors.push(`${path}.forms 必须是数组。`);
+    } else {
+      item.forms.forEach((value, formIndex) => {
+        const formPath = `${path}.forms[${formIndex}]`;
+        if (typeof value !== "string") {
+          errors.push(`${formPath} 必须是字符串。`);
+          return;
+        }
+        const form = normalizeEnglishImportSurface(value);
+        if (!isValidEnglishImportSurface(form)) errors.push(`${formPath} 必须是英文词形或固定英文短语。`);
+        if (form === rawWord) errors.push(`${formPath} 不能重复 word。`);
+        if (forms.includes(form)) errors.push(`${formPath} 重复。`);
+        if (form) forms.push(form);
+      });
+    }
+
+    const surfaces = unique([rawWord, word, ...forms].filter(Boolean));
+    const surfaceSet = new Set(surfaces);
+    const examples = [];
+    if (!Array.isArray(item.examples) || !item.examples.length) {
+      errors.push(`${path}.examples 必须是非空数组。`);
+    } else {
+      item.examples.forEach((example, exampleIndex) => {
+        const examplePath = `${path}.examples[${exampleIndex}]`;
+        if (!validateImportObjectKeys(example, ["english", "chinese", "type", "lemma", "surface"], examplePath, errors)) return;
+        const english = normalizeImportText(example.english, `${examplePath}.english`, errors, 240);
+        const chinese = normalizeImportText(example.chinese, `${examplePath}.chinese`, errors, 240);
+        if (example.type !== "ai") errors.push(`${examplePath}.type 只能是 ai。`);
+        const tokens = tokenizeEnglishSentence(english);
+        const matchedSurface = [...surfaceSet].find((candidate) => hasCompleteEnglishSurface(english, candidate)) || "";
+        if (!matchedSurface) errors.push(`${examplePath}.english 必须包含该词卡的 lemma 或合法 surface。`);
+        const lemma = example.lemma == null
+          ? word
+          : normalizeEnglishImportSurface(normalizeImportText(example.lemma, `${examplePath}.lemma`, errors, 80));
+        if (canonicalEnglishWordKey(lemma) !== word) errors.push(`${examplePath}.lemma 必须指向当前 lemma。`);
+        const surface = example.surface == null
+          ? matchedSurface
+          : normalizeEnglishImportSurface(normalizeImportText(example.surface, `${examplePath}.surface`, errors, 80));
+        if (!isValidEnglishImportSurface(surface) || !surfaceSet.has(surface) || !hasCompleteEnglishSurface(english, surface)) errors.push(`${examplePath}.surface 不是英文句中的合法完整 surface。`);
+        examples.push({ english, chinese, type: "ai", lemma: word, surface: surface || matchedSurface });
+      });
+    }
+    normalizedWords.push({
+      word,
+      meaningZh,
+      pronunciation: { ipaUS, ipaUK },
+      forms: unique([...forms, ...(rawWord && rawWord !== word ? [rawWord] : [])]),
+      examples
+    });
+  });
+
+  const formOwners = new Map();
+  normalizedWords.forEach((card, index) => {
+    unique([card.word, ...card.forms]).forEach((surface) => {
+      const key = canonicalEnglishWordKey(surface);
+      const owner = formOwners.get(key);
+      if (owner && owner !== card.word) errors.push(`words[${index}] 的词形 ${surface} 与 ${owner} 冲突。`);
+      else formOwners.set(key, card.word);
+    });
+  });
+  if (errors.length) return throwWordRecognitionImportError(errors);
+  return {
+    schemaVersion: ENGLISH_WORD_RECOGNITION_IMPORT_SCHEMA,
+    importId,
+    title,
+    source: { id: sourceId, label: sourceLabel },
+    words: normalizedWords
+  };
+}
+
+function buildEnglishWordRecognitionImportPreview(input) {
+  const pack = validateEnglishWordRecognitionImport(input);
+  const checksum = checksumString(JSON.stringify(pack));
+  const existing = getEnglishWordRecognitionImportRegistry().imports[pack.importId] || null;
+  const oldCards = new Map((existing?.words || []).map((card) => [canonicalEnglishWordKey(card.word), card]));
+  const changes = pack.words.map((card) => {
+    const previous = oldCards.get(canonicalEnglishWordKey(card.word));
+    oldCards.delete(canonicalEnglishWordKey(card.word));
+    return {
+      kind: "英文完整词卡",
+      id: `en:${canonicalEnglishWordKey(card.word)}`,
+      text: card.word,
+      action: previous ? JSON.stringify(previous) === JSON.stringify(card) ? "same" : "update" : "add"
+    };
+  });
+  const removed = [...oldCards.values()].map((card) => ({
+    kind: "英文完整词卡",
+    id: `en:${canonicalEnglishWordKey(card.word)}`,
+    text: card.word,
+    action: "remove"
+  }));
+  const sameContent = Boolean(existing && existing.checksum === checksum);
+  return {
+    valid: true,
+    vocabularyOnly: true,
+    pack,
+    checksum,
+    existing,
+    isRepeat: sameContent,
+    isPackUpdate: Boolean(existing && !sameContent),
+    changes,
+    added: sameContent ? 0 : changes.filter((item) => item.action === "add").length,
+    updated: sameContent ? 0 : changes.filter((item) => item.action === "update").length,
+    unchanged: sameContent ? 0 : changes.filter((item) => item.action === "same").length,
+    removed: sameContent ? 0 : removed.length,
+    removedChanges: sameContent ? [] : removed,
+    warnings: [],
+    errors: []
+  };
+}
+
+function throwWordRecognitionImportError(errors) {
+  const error = new Error(errors.filter(Boolean).join(" ") || "词卡导入格式不正确。");
+  error.details = { errors };
+  throw error;
 }
 
 function validateLearningPack(input) {
@@ -9708,6 +10065,7 @@ function sanitizeAnswerMap(answerKey) {
 }
 
 function buildLearningPackPreview(pack) {
+  if (isEnglishWordRecognitionImport(pack)) return buildEnglishWordRecognitionImportPreview(pack);
   const normalized = normalizeLearningPackForStorage(pack);
   const checksum = checksumString(JSON.stringify(normalized));
   // Preview is read-only, but must report exactly the gate that import will
@@ -9762,6 +10120,27 @@ function describeLearningPackTargetChange(target, existingPack, isPackUpdate = f
 
 function renderLearningPackPreview(preview) {
   keepLegacyHomePanelsHidden();
+  if (preview.vocabularyOnly) {
+    $("#packPreviewPanel").hidden = false;
+    $("#packPreviewTitle").textContent = `词卡导入 · ${preview.pack.title}`;
+    const byAction = (action) => preview.changes.filter((item) => item.action === action);
+    $("#packPreviewContent").innerHTML = `
+      <div class="pack-overview-grid">
+        <div><strong>来源</strong><span>${escapeHtml(preview.pack.source.label)}</span></div>
+        <div><strong>词卡数量</strong><span>${preview.pack.words.length}</span></div>
+        <div><strong>新增</strong><span>${preview.added}</span></div>
+        <div><strong>更新</strong><span>${preview.updated}</span></div>
+        <div><strong>移除</strong><span>${preview.removed}</span></div>
+        <div><strong>保持</strong><span>${preview.unchanged}</span></div>
+      </div>
+      ${renderPackPreviewGroup("将新增", byAction("add"))}
+      ${renderPackPreviewGroup("将更新", byAction("update"))}
+      ${renderPackPreviewGroup("保持不变", byAction("same"))}
+      ${preview.removedChanges?.length ? renderPackPreviewGroup("将移除", preview.removedChanges) : ""}
+      ${preview.isRepeat ? `<div class="pack-warning">这个词卡包已经导入过，再次确认不会重复增加记录。</div>` : ""}
+    `;
+    return;
+  }
   $("#packPreviewTitle").textContent = `${preview.pack.date} · ${preview.pack.loadMode}`;
   const pack = preview.pack;
   const byAction = (action) => preview.changes.filter((item) => item.action === action);
@@ -9934,6 +10313,7 @@ function auditChineseFeedbackImportGate(pack) {
 }
 
 function importLearningPack(pack, preview, options = {}) {
+  if (isEnglishWordRecognitionImport(pack)) return importEnglishWordRecognitionCards(pack);
   if (WITHDRAWN_BUILTIN_PACK_IDS.has(pack?.packId)) {
     throw new Error("该学习包已撤回，不能重新导入或激活。");
   }
@@ -10073,6 +10453,48 @@ function importLearningPack(pack, preview, options = {}) {
   state.latestLearning = focusFromLearningPack(pack);
   state.focusTitleOverride = familyFacingPackTitle(pack.title) || "今日学习包";
   return { ...stats, repeat, packId: pack.packId };
+}
+
+function importEnglishWordRecognitionCards(input) {
+  const pack = validateEnglishWordRecognitionImport(input);
+  const registry = getEnglishWordRecognitionImportRegistry();
+  const existing = registry.imports[pack.importId] || null;
+  const checksum = checksumString(JSON.stringify(pack));
+  const oldCards = new Map((existing?.words || []).map((card) => [canonicalEnglishWordKey(card.word), card]));
+  const changes = pack.words.map((card) => {
+    const key = canonicalEnglishWordKey(card.word);
+    const previous = oldCards.get(key);
+    oldCards.delete(key);
+    return previous ? JSON.stringify(previous) === JSON.stringify(card) ? "same" : "update" : "add";
+  });
+  const removed = [...oldCards.keys()];
+  const repeat = Boolean(existing && existing.checksum === checksum);
+  const stats = repeat ? { added: 0, updated: 0, unchanged: 0, removed: 0 } : {
+    added: changes.filter((action) => action === "add").length,
+    updated: changes.filter((action) => action === "update").length,
+    unchanged: changes.filter((action) => action === "same").length,
+    removed: removed.length
+  };
+  const now = new Date().toISOString();
+  const entry = repeat ? existing : {
+    schemaVersion: ENGLISH_WORD_RECOGNITION_IMPORT_SCHEMA,
+    importId: pack.importId,
+    title: pack.title,
+    source: pack.source,
+    words: pack.words,
+    checksum,
+    importedAt: existing?.importedAt || now,
+    updatedAt: now,
+    importStats: stats,
+    importCount: Number(existing?.importCount || 0) + 1
+  };
+  const nextRegistry = {
+    version: 1,
+    imports: { ...registry.imports, [pack.importId]: entry }
+  };
+  localStorage.setItem(ENGLISH_WORD_RECOGNITION_IMPORT_STORAGE_KEY, JSON.stringify(nextRegistry));
+  englishLibrary = buildEnglishWordLibrary();
+  return { ...stats, repeat, vocabularyOnly: true, importId: pack.importId };
 }
 
 function getPackAvailableSubjects(pack) {
@@ -10250,6 +10672,22 @@ function questionsFromLearningPack(pack) {
 
 function renderLearningPackSuccess(pack, result) {
   keepLegacyHomePanelsHidden();
+  if (isEnglishWordRecognitionImport(pack)) {
+    $("#packSuccessPanel").hidden = false;
+    $("#packSuccessTitle").textContent = `词卡导入完成 · ${pack.title}`;
+    $("#packSuccessSummary").innerHTML = `
+      <div class="pack-overview-grid">
+        <div><strong>来源</strong><span>${escapeHtml(pack.source.label)}</span></div>
+        <div><strong>词卡数量</strong><span>${pack.words.length}</span></div>
+        <div><strong>新增</strong><span>${result.added}</span></div>
+        <div><strong>更新</strong><span>${result.updated}</span></div>
+        <div><strong>移除</strong><span>${result.removed || 0}</span></div>
+        <div><strong>保持</strong><span>${result.unchanged}</span></div>
+      </div>
+      <p class="pack-muted">已写入字母星球单词认读词库；课程、课程指针和课程进度未改变。</p>
+    `;
+    return;
+  }
   $("#packSuccessTitle").textContent = `${pack.date} · ${loadModeLabel(pack.loadMode)}`;
   $("#packSuccessSummary").innerHTML = `
     <div class="pack-overview-grid">
@@ -10493,6 +10931,7 @@ function getDynamicEnglishWordsFromPacks() {
     }).map((item) => ({
       ...item,
       source,
+      sourceLabel: safePlainText(pack.title || pack.english?.storyTitle || "历史学习包", 80),
       packId: pack.packId,
       packDate: pack.date,
       anchorSentence: pack.english?.anchorSentence || "",
