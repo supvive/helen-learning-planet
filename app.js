@@ -6605,18 +6605,27 @@ function loadEnglishProgress() {
     const raw = localStorage.getItem(ENGLISH_PROGRESS_KEY) || localStorage.getItem(ENGLISH_PROGRESS_V1_KEY);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw);
+    const storedWords = parsed.words || parsed.items || {};
+    let removedCourseMetadata = false;
+    const words = Object.fromEntries(Object.entries(storedWords).map(([id, entry]) => {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) return [id, entry];
+      const { packSources, latestPackDate, ...clean } = entry;
+      if (packSources !== undefined || latestPackDate !== undefined) removedCourseMetadata = true;
+      return [id, clean];
+    }));
     const migrated = {
       ...fallback,
       ...parsed,
       version: 2,
       currentLibraryVersion: ENGLISH_WORD_LIBRARY_VERSION,
-      words: parsed.words || parsed.items || {},
+      words,
       wordbook: normalizeEnglishWordbook(parsed.wordbook),
       recentlyShownIds: Array.isArray(parsed.recentlyShownIds) ? parsed.recentlyShownIds.slice(0, 5) : [],
       dailyStats: parsed.dailyStats || {},
       settings: { ...fallback.settings, ...(parsed.settings || {}) }
     };
     if (["today_pack", "daily_pack", "learned_learning", "learned", "learning", "preview", "mastered", "stories_core"].includes(migrated.settings.scope)) migrated.settings.scope = "all";
+    if (removedCourseMetadata) localStorage.setItem(ENGLISH_PROGRESS_KEY, JSON.stringify(migrated));
     return migrated;
   } catch {
     return fallback;
