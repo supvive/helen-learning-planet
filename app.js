@@ -102,10 +102,44 @@ function getEnglishFormsForLemma(value) {
   return unique([lemma, ...(ENGLISH_ALIAS_FORMS_BY_LEMMA[lemma] || []), ...importedForms]);
 }
 
-function projectEnglishSource(source) {
-  if (source === "prior_lessons") return "";
-  return source;
+// A word card may name a source only when that source is an actual Story or
+// word-library asset.  Course packs are useful context, but never vocabulary
+// provenance.  Keep this boundary here because every card source joins here.
+const ENGLISH_CARD_SOURCE_REGISTRY = {
+  story_zoo: { kind: "story", label: "ZOO" },
+  story_kindergarten: { kind: "story", label: "Kindergarten" },
+  story_primary_school: { kind: "story", label: "Hello, School!" },
+  story_new_year_family_book: { kind: "story", label: "Our New Year Family Book" },
+  historical_age5_6_pdf: { kind: "library", label: "5岁单词本" },
+  beijing_grade1_semester_1: { kind: "library", label: "一年级上册" },
+  beijing_grade1_textbook: { kind: "library", label: "一年级上册" },
+  grade_one_core: { kind: "library", label: "一年级扩展" }
+};
+function normalizeEnglishSourceId(value) {
+  return String(value || "").trim().toLowerCase();
 }
+
+function isEnglishCourseContextSourceId(value) {
+  const id = normalizeEnglishSourceId(value);
+  return id === "hello_school" || /^(?:daily_pack|today_pack|learning_pack|course)(?::|_|-|$)/.test(id) || id.startsWith("english_library:");
+}
+
+function getEnglishCardSourceRecord(source, sourceKind = "") {
+  const id = normalizeEnglishSourceId(source);
+  if (!id || isEnglishCourseContextSourceId(id) || id === "prior_lessons") return null;
+  const registered = ENGLISH_CARD_SOURCE_REGISTRY[id];
+  if (registered) return { id, ...registered };
+  const unit = (BEIJING_GRADE1_SEMESTER_1_LIBRARY?.units || [])
+    .find((item) => (item.id || `beijing_grade1_semester_1_unit_${item.unitNumber}`) === id);
+  if (unit) return { id, kind: "library", label: unit.title ? `Unit ${unit.unitNumber} · ${unit.title}` : `Unit ${unit.unitNumber}` };
+  if (["story", "library"].includes(sourceKind) && id.startsWith("word_import:")) return { id, kind: sourceKind, label: "" };
+  return null;
+}
+
+function projectEnglishSource(source, sourceKind = "") {
+  return getEnglishCardSourceRecord(source, sourceKind)?.id || "";
+}
+
 const ENGLISH_PROGRESS_KEY = "english-word-recognition-progress-v2";
 const ENGLISH_PROGRESS_V1_KEY = "english-word-recognition-progress-v1";
 const ENGLISH_WORD_RECOGNITION_IMPORT_SCHEMA = "letter-planet-word-recognition-import/1";
@@ -116,7 +150,7 @@ const ENGLISH_BLOCK_EXERCISE_CACHE_KEY = "english-block-exercise-batches-v1";
 const ENGLISH_BLOCK_SELECTED_PATTERN_KEY = "english-blocks-selected-pattern-id-v1";
 const ENGLISH_BLOCK_SOURCE_FILTER_KEY = "english-blocks-source-filter-v1";
 const APP_METADATA = {
-  version: "v3.9.19",
+  version: "v3.9.20",
   buildId: "2026-08-12T00:00:00+08:00",
   product: "学习星球"
 };
@@ -5860,7 +5894,14 @@ function getEnglishWordRecognitionImportRegistry() {
     const parsed = JSON.parse(localStorage.getItem(ENGLISH_WORD_RECOGNITION_IMPORT_STORAGE_KEY) || "{}");
     const imports = parsed?.imports;
     if (!imports || typeof imports !== "object" || Array.isArray(imports)) return { version: 1, imports: {} };
-    return { version: 1, imports };
+    const normalized = {
+      version: 1,
+      imports: Object.fromEntries(Object.entries(imports).map(([id, entry]) => [id, normalizeStoredEnglishWordRecognitionImport(entry)]).filter(([, entry]) => entry))
+    };
+    if (JSON.stringify(normalized) !== JSON.stringify({ version: 1, imports })) {
+      localStorage.setItem(ENGLISH_WORD_RECOGNITION_IMPORT_STORAGE_KEY, JSON.stringify(normalized));
+    }
+    return normalized;
   } catch {
     return { version: 1, imports: {} };
   }
@@ -5868,7 +5909,24 @@ function getEnglishWordRecognitionImportRegistry() {
 
 function getEnglishWordRecognitionImports() {
   return Object.values(getEnglishWordRecognitionImportRegistry().imports || {})
-    .filter((entry) => entry && typeof entry === "object" && entry.schemaVersion === ENGLISH_WORD_RECOGNITION_IMPORT_SCHEMA);
+    .map((entry) => normalizeStoredEnglishWordRecognitionImport(entry))
+    .filter(Boolean);
+}
+
+function normalizeStoredEnglishWordRecognitionImport(entry) {
+  if (!entry || typeof entry !== "object" || entry.schemaVersion !== ENGLISH_WORD_RECOGNITION_IMPORT_SCHEMA) return null;
+  const source = entry.source || {};
+  const id = normalizeEnglishSourceId(source.id);
+  const kind = ["story", "library"].includes(source.kind) ? source.kind : "";
+  const isCardSource = Boolean(id && ["story", "library"].includes(kind) && !isEnglishCourseContextSourceId(id));
+  return {
+    ...entry,
+    source: {
+      id: isCardSource ? id : "",
+      kind: isCardSource ? kind : "",
+      label: isCardSource ? safePlainText(source.label || "", 80) : ""
+    }
+  };
 }
 
 function getEnglishWordRecognitionImportExamplesForWord(word) {
@@ -6358,7 +6416,7 @@ function buildEnglishWordLibrary() {
       const normalized = typeof raw === "string" ? normalizeEnglishWord(rawText) : raw.normalized || normalizeEnglishWord(rawText);
       if (!normalized) return;
       const canonicalId = canonicalEnglishWordKey(normalized);
-      const visibleSource = projectEnglishSource(group.source);
+      const visibleSource = projectEnglishSource(group.source, group.sourceKind);
       const dynamicMeaning = typeof raw === "string" ? "" : raw.meaningZh || raw.chinese || "";
       const existing = byWord.get(canonicalId);
       const next = existing || {
@@ -6372,6 +6430,7 @@ function buildEnglishWordLibrary() {
         exampleIds: getExampleIdsByWord(canonicalId),
         examples: [],
         sourceLabels: {},
+        sourceKinds: {},
         chinese: dynamicMeaning || getEnglishMeaning(canonicalId),
         baseWeight: group.baseWeight
       };
@@ -6384,7 +6443,8 @@ function buildEnglishWordLibrary() {
       if (surface && !next.surfaceForms.includes(surface)) next.surfaceForms.push(surface);
       next.exposureBySource ||= {};
       if (visibleSource && !next.sources.includes(visibleSource)) next.sources.push(visibleSource);
-      if (group.sourceLabel || raw.sourceLabel) {
+      if (visibleSource) next.sourceKinds[visibleSource] = group.sourceKind || getEnglishCardSourceRecord(visibleSource)?.kind || "";
+      if (visibleSource && (group.sourceLabel || raw.sourceLabel)) {
         next.sourceLabels ||= {};
         next.sourceLabels[visibleSource] = group.sourceLabel || raw.sourceLabel;
       }
@@ -6394,10 +6454,6 @@ function buildEnglishWordLibrary() {
       next.baseWeight = Math.max(next.baseWeight, group.baseWeight);
       next.chinese = dynamicMeaning || next.chinese || getEnglishMeaning(canonicalId);
       if (typeof raw !== "string") {
-        next.packId = raw.packId || next.packId || "";
-        next.packDate = raw.packDate || next.packDate || "";
-        next.sourceSentence = raw.sourceSentence || raw.anchorSentence || next.sourceSentence || "";
-        next.translationZh = raw.translationZh || next.translationZh || "";
         next.sourceSentenceId = raw.sourceSentenceId || next.sourceSentenceId || "";
         next.exposureStatus = raw.exposureStatus || next.exposureStatus || "";
         if (raw.exposureStatus && visibleSource) next.exposureBySource[visibleSource] = raw.exposureStatus;
@@ -6475,18 +6531,14 @@ function getEnglishReactivationSourceGroups() {
 }
 
 function getDynamicEnglishSourceGroups() {
-  const groups = {};
-  getDynamicEnglishWordsFromPacks().forEach((item) => {
-    const source = item.source || "daily_pack";
-    groups[source] ||= { source, words: [], baseWeight: 6 };
-    groups[source].words.push(item);
-  });
-  return Object.values(groups);
+  const words = getDynamicEnglishWordsFromPacks();
+  return words.length ? [{ source: "", words, baseWeight: 6 }] : [];
 }
 
 function getEnglishWordRecognitionImportSourceGroups() {
   return getEnglishWordRecognitionImports().map((entry) => ({
-    source: entry.source.id,
+    source: `word_import:${entry.source.id}`,
+    sourceKind: entry.source.kind,
     sourceLabel: entry.source.label,
     words: (entry.words || []).map((card) => ({
       ...card,
@@ -6523,7 +6575,6 @@ function getBeijingTextbookSourceGroups() {
 }
 
 function getEnglishLearningStatus(sources) {
-  if (sources.some((source) => source.startsWith("daily_pack:"))) return "learning";
   if (sources.includes("story_new_year_family_book")) return "learning";
   if (sources.includes("story_primary_school")) return "learning";
   if (sources.includes("story_zoo") || sources.includes("story_kindergarten")) return "learned";
@@ -6537,7 +6588,6 @@ function getEnglishMeaning(word) {
 
 function getEnglishSourcePriority(word) {
   let score = 0;
-  if (word.sources.some((source) => source.startsWith("daily_pack:"))) score += 12;
   if (word.sources.includes("story_primary_school")) score += 10;
   if (word.sources.includes("story_new_year_family_book")) score += 10;
   if (word.sources.includes("story_kindergarten")) score += 8;
@@ -7099,26 +7149,14 @@ function resetEnglishProgress() {
 
 function getEnglishSourceLabel(word) {
   const labels = getEnglishSourceLabels(word);
-  return labels.join(" · ") || "英语词库";
+  return labels.join(" · ") || "暂无来源";
 }
 
 function getEnglishSourceLabels(word) {
-  const labels = {
-    story_primary_school: "Hello, School!",
-    story_kindergarten: "Kindergarten",
-    story_zoo: "ZOO",
-    beijing_grade1_semester_1: "一年级上册",
-    beijing_grade1_textbook: "一年级上册",
-    grade_one_core: "一年级扩展",
-    story_new_year_family_book: "Our New Year Family Book",
-    historical_age5_6_pdf: "5岁单词本"
-  };
   return unique((word.sources || []).map((source) => {
-    if (word.sourceLabels?.[source]) return word.sourceLabels[source];
-    if (source.startsWith("daily_pack:")) return "";
-    if (source.startsWith("english_library:")) return "Hello, School!";
-    if (source === "prior_lessons") return "";
-    return labels[source] || getTextbookSourceLabel(source) || "";
+    const record = getEnglishCardSourceRecord(source, word.sourceKinds?.[source]);
+    if (!record) return "";
+    return word.sourceLabels?.[record.id] || record.label;
   }).filter(Boolean));
 }
 
@@ -8251,12 +8289,15 @@ function validateEnglishWordRecognitionImport(input) {
   if (importId && !/^[A-Za-z0-9][A-Za-z0-9._:-]{2,79}$/.test(importId)) errors.push("importId 格式不合理。");
   const title = normalizeImportText(source.title, "title", errors, 80);
 
-  const sourceKeys = ["id", "label"];
+  const sourceKeys = ["id", "kind", "label"];
   const sourceOk = validateImportObjectKeys(source.source, sourceKeys, "source", errors);
   const sourceId = sourceOk ? normalizeImportText(source.source.id, "source.id", errors, 64).toLowerCase() : "";
+  const sourceKind = sourceOk ? normalizeImportText(source.source.kind, "source.kind", errors, 16).toLowerCase() : "";
   const sourceLabel = sourceOk ? normalizeImportText(source.source.label, "source.label", errors, 80) : "";
   if (sourceId && !/^[a-z0-9][a-z0-9_-]{1,63}$/.test(sourceId)) errors.push("source.id 必须是小写机器 ID。");
-  if (sourceId && /^(daily_pack|story_|english_library|beijing_|grade_one_core)/.test(sourceId)) errors.push("source.id 不能冒充课程或官方来源。");
+  if (sourceKind && !["story", "library"].includes(sourceKind)) errors.push("source.kind 只能是 story 或 library。");
+  if (sourceId && isEnglishCourseContextSourceId(sourceId)) errors.push("source.id 不能使用课程、today_pack 或 daily_pack 来源。");
+  if (sourceId && /^(?:story_|beijing_|grade_one_core|historical_age5_6_pdf)/.test(sourceId)) errors.push("source.id 不能冒充内建 Story 或词库来源。");
 
   if (!Array.isArray(source.words) || !source.words.length) {
     errors.push("words 必须是非空数组。");
@@ -8353,7 +8394,7 @@ function validateEnglishWordRecognitionImport(input) {
     schemaVersion: ENGLISH_WORD_RECOGNITION_IMPORT_SCHEMA,
     importId,
     title,
-    source: { id: sourceId, label: sourceLabel },
+    source: { id: sourceId, kind: sourceKind, label: sourceLabel },
     words: normalizedWords
   };
 }
@@ -10422,7 +10463,7 @@ function importLearningPack(pack, preview, options = {}) {
   const sourceId = `daily_pack:${pack.packId}`;
   if (!repeat) {
     mergeChinesePackTargets(pack, sourceId, now);
-    mergeEnglishPackProgress(pack, sourceId, now);
+    mergeEnglishPackProgress(pack, now);
   }
   const targets = collectLearningPackTargets(pack);
   state.learningPacks[pack.packId] = {
@@ -10551,15 +10592,13 @@ function mergeWordbookEntry(key, payload) {
   };
 }
 
-function mergeEnglishPackProgress(pack, sourceId, now) {
+function mergeEnglishPackProgress(pack, now) {
   englishProgress.words ||= {};
   pack.english.words.forEach((item) => {
     const existing = englishProgress.words[item.id] || {};
     englishProgress.words[item.id] = {
       ...existing,
       itemId: item.id,
-      packSources: unique([...(existing.packSources || []), sourceId]),
-      latestPackDate: pack.date,
       updatedAt: now
     };
   });
@@ -10924,32 +10963,16 @@ function selectLatestLearningPackForPrimaryCourse() {
 function getDynamicEnglishWordsFromPacks() {
   const dailyWords = Object.values(state.learningPacks || {}).flatMap((record) => {
     const pack = record.data || record;
-    const source = `daily_pack:${pack.packId}`;
     return (pack.english?.words || []).filter((item) => {
       const text = typeof item === "string" ? item : item?.text;
       return typeof text === "string" && text !== "[object Object]";
-    }).map((item) => ({
-      ...item,
-      source,
-      sourceLabel: safePlainText(pack.title || pack.english?.storyTitle || "历史学习包", 80),
-      packId: pack.packId,
-      packDate: pack.date,
-      anchorSentence: pack.english?.anchorSentence || "",
-      translationZh: pack.english?.translationZh || ""
-    }));
+    }).map((item) => ({ ...item }));
   });
   const library = getEnglishLessonLibrary();
   const libraryWords = (library?.lessons || []).flatMap((lesson) => (lesson.wordFocus || [])
     .map(normalizeEnglishFocusWord)
     .filter(Boolean)
-    .map((word) => ({
-      ...word,
-      source: `english_library:${lesson.lessonId}`,
-      packId: getEnglishLessonPackId(library, lesson),
-      packDate: "english-story3",
-      anchorSentence: lesson.anchorSentence || "",
-      translationZh: lesson.translationZh || ""
-    })));
+    .map((word) => ({ ...word })));
   return [...dailyWords, ...libraryWords];
 }
 
