@@ -5,14 +5,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="helen-api-origin" content="https://helen-learning-planet-api.vercel.app" />
     <title>学习星球 Learning Planet</title>
-    <link rel="stylesheet" href="./styles.css?v=v3.9.20" />
+    <link rel="stylesheet" href="./styles.css?v=v3.9.21" />
   </head>
   <body>
     <div class="ambient" aria-hidden="true"></div>
 
     <header class="topbar">
       <a class="brand" href="#daily" aria-label="学习星球 Learning Planet">
-        <img class="brand-mark" src="./assets/brand/learning-planet-star-page.svg?v=v3.9.20" alt="" width="44" height="44" />
+        <img class="brand-mark" src="./assets/brand/learning-planet-star-page.svg?v=v3.9.21" alt="" width="44" height="44" />
         <span>
           <strong>学习星球</strong>
           <em>Learning Planet</em>
@@ -182,10 +182,13 @@
           <div class="english-settings-grid">
             <label>
               练习范围 / Scope
-              <select id="englishScopeSelect">
-                <option value="learned_learning">已学 + 正在学 / Learned + Learning</option>
-                <option value="all">全部词汇 / All Words</option>
-              </select>
+              <div id="englishScopePicker" class="english-scope-picker">
+                <button id="englishScopeTrigger" class="english-scope-trigger" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="englishScopeMenu">
+                  <span id="englishScopeSummary">全部词汇</span>
+                  <span class="english-scope-chevron" aria-hidden="true">⌄</span>
+                </button>
+                <div id="englishScopeMenu" class="english-scope-menu" role="menu" aria-label="练习范围" hidden></div>
+              </div>
             </label>
             <label>
               发音口音 / Voice
@@ -335,11 +338,11 @@
       </section>
     </main>
 
-    <script src="./data/learning-history/helen-recognition-history-v1.js?v=v3.9.20"></script>
-    <script src="./data/learning-packs/builtin-learning-packs.js?v=v3.9.20"></script>
-    <script src="./data/english-libraries/hello-school-32-lesson-library.js?v=v3.9.20"></script>
-    <script src="./data/english-libraries/our-new-year-family-book-revision-b.js?v=v3.9.20"></script>
-    <script src="./data/english-libraries/allen-v3.9.18-team-editorial-examples-approved-v1.js?v=v3.9.20"></script>
-    <script src="./app.js?v=v3.9.20"></script>
+    <script src="./data/learning-history/helen-recognition-history-v1.js?v=v3.9.21"></script>
+    <script src="./data/learning-packs/builtin-learning-packs.js?v=v3.9.21"></script>
+    <script src="./data/english-libraries/hello-school-32-lesson-library.js?v=v3.9.21"></script>
+    <script src="./data/english-libraries/our-new-year-family-book-revision-b.js?v=v3.9.21"></script>
+    <script src="./data/english-libraries/allen-v3.9.18-team-editorial-examples-approved-v1.js?v=v3.9.21"></script>
+    <script src="./app.js?v=v3.9.21"></script>
   </body>
 </html>

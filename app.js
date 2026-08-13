@@ -150,8 +150,8 @@ const ENGLISH_BLOCK_EXERCISE_CACHE_KEY = "english-block-exercise-batches-v1";
 const ENGLISH_BLOCK_SELECTED_PATTERN_KEY = "english-blocks-selected-pattern-id-v1";
 const ENGLISH_BLOCK_SOURCE_FILTER_KEY = "english-blocks-source-filter-v1";
 const APP_METADATA = {
-  version: "v3.9.20",
-  buildId: "2026-08-12T00:00:00+08:00",
+  version: "v3.9.21",
+  buildId: "2026-08-13T00:00:00+08:00",
   product: "学习星球"
 };
 const ENGLISH_BLOCK_EXAMPLE_LEVEL = APP_METADATA.version;
@@ -4113,11 +4113,55 @@ function bindEnglishRecognition() {
     if (target.dataset.exampleTranslation) toggleExampleTranslation("english");
     if (target.dataset.blockExampleRefresh) showBlockExample(currentEnglishWord, true);
   });
-  $("#englishScopeSelect").addEventListener("change", (event) => {
-    englishProgress.settings.scope = event.target.value;
-    saveEnglishProgress();
-    currentEnglishWord = null;
-    renderEnglishRecognition();
+  const scopePicker = $("#englishScopePicker");
+  const scopeTrigger = $("#englishScopeTrigger");
+  const scopeMenu = $("#englishScopeMenu");
+  scopeTrigger.addEventListener("click", () => scopeMenu.hidden ? openEnglishScopeMenu() : closeEnglishScopeMenu());
+  scopeTrigger.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeEnglishScopeMenu(true);
+      return;
+    }
+    if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
+    event.preventDefault();
+    openEnglishScopeMenu(event.key === "ArrowUp" ? "last" : "first");
+  });
+  scopeMenu.addEventListener("click", (event) => {
+    const item = event.target.closest("[data-english-scope]");
+    if (!item) return;
+    toggleEnglishScope(item.dataset.englishScope);
+    focusEnglishScopeItem(item.dataset.englishScope);
+  });
+  scopeMenu.addEventListener("keydown", (event) => {
+    const items = getEnglishScopeMenuItems();
+    const current = Math.max(0, items.indexOf(document.activeElement));
+    let next = null;
+    if (event.key === "ArrowDown") next = (current + 1) % items.length;
+    if (event.key === "ArrowUp") next = (current - 1 + items.length) % items.length;
+    if (event.key === "Home") next = 0;
+    if (event.key === "End") next = items.length - 1;
+    if (next !== null) {
+      event.preventDefault();
+      items[next]?.focus();
+    } else if ([" ", "Enter"].includes(event.key)) {
+      event.preventDefault();
+      document.activeElement?.click();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      closeEnglishScopeMenu(true);
+    } else if (event.key === "Tab") {
+      event.preventDefault();
+      closeEnglishScopeMenu();
+      (event.shiftKey ? scopeTrigger : $("#englishVoiceSelect"))?.focus();
+    }
+  });
+  document.addEventListener("click", (event) => {
+    if (!event.composedPath().includes(scopePicker)) closeEnglishScopeMenu();
+  });
+  window.addEventListener("resize", () => {
+    refreshEnglishScopeSummary();
+    if (!scopeMenu.hidden) positionEnglishScopeMenu();
   });
   $("#englishVoiceSelect").addEventListener("change", (event) => {
     englishProgress.settings.voiceLang = event.target.value;
@@ -6613,6 +6657,7 @@ function loadEnglishProgress() {
       if (packSources !== undefined || latestPackDate !== undefined) removedCourseMetadata = true;
       return [id, clean];
     }));
+    const parsedSettings = parsed.settings || {};
     const migrated = {
       ...fallback,
       ...parsed,
@@ -6622,10 +6667,16 @@ function loadEnglishProgress() {
       wordbook: normalizeEnglishWordbook(parsed.wordbook),
       recentlyShownIds: Array.isArray(parsed.recentlyShownIds) ? parsed.recentlyShownIds.slice(0, 5) : [],
       dailyStats: parsed.dailyStats || {},
-      settings: { ...fallback.settings, ...(parsed.settings || {}) }
+      settings: {
+        ...fallback.settings,
+        ...parsedSettings,
+        scopes: normalizeEnglishScopes(Array.isArray(parsedSettings.scopes) ? parsedSettings.scopes : parsedSettings.scope)
+      }
     };
-    if (["today_pack", "daily_pack", "learned_learning", "learned", "learning", "preview", "mastered", "stories_core"].includes(migrated.settings.scope)) migrated.settings.scope = "all";
-    if (removedCourseMetadata) localStorage.setItem(ENGLISH_PROGRESS_KEY, JSON.stringify(migrated));
+    delete migrated.settings.scope;
+    if (removedCourseMetadata || parsedSettings.scope !== undefined || JSON.stringify(parsedSettings.scopes) !== JSON.stringify(migrated.settings.scopes)) {
+      localStorage.setItem(ENGLISH_PROGRESS_KEY, JSON.stringify(migrated));
+    }
     return migrated;
   } catch {
     return fallback;
@@ -6643,7 +6694,7 @@ function makeEnglishProgress() {
     dailyStats: {},
     settings: {
       voiceLang: "en-US",
-      scope: "all"
+      scopes: ["all"]
     }
   };
 }
@@ -6757,28 +6808,39 @@ function updateEnglishWordbookStreak(itemId, result) {
 }
 
 function refreshEnglishScopeOptions() {
-  const select = $("#englishScopeSelect");
-  if (!select) return;
-  const current = englishProgress.settings?.scope || "all";
+  const menu = $("#englishScopeMenu");
+  if (!menu) return;
+  const selected = new Set(getEnglishScopes());
   const groups = getEnglishScopeOptionGroups();
-  const options = groups.flatMap((group) => group.options);
-  select.innerHTML = groups.map((group) => `
-    <optgroup label="${escapeHtml(group.label)}">
-      ${group.options.map((option) => `<option value="${escapeHtml(option.id)}">${escapeHtml(option.label)}</option>`).join("")}
-    </optgroup>
+  const storyIds = getEnglishSpecificStoryScopeIds();
+  menu.innerHTML = groups.map((group) => `
+    <section class="english-scope-group" role="group" aria-label="${escapeHtml(group.label)}">
+      <div class="english-scope-group-label" aria-hidden="true">${escapeHtml(group.label)}</div>
+      ${group.options.map((option) => {
+        const checked = option.id === "stories_all"
+          ? selected.has("stories_all") ? "true" : storyIds.some((id) => selected.has(id)) ? "mixed" : "false"
+          : selected.has(option.id) ? "true" : "false";
+        return `<button class="english-scope-option" role="menuitemcheckbox" aria-checked="${checked}" data-english-scope="${escapeHtml(option.id)}" type="button"><span class="english-scope-checkbox" aria-hidden="true"></span><span>${escapeHtml(option.label)}</span></button>`;
+      }).join("")}
+    </section>
   `).join("");
-  select.value = options.some((option) => option.id === current) ? current : "all";
-  englishProgress.settings.scope = select.value;
+  refreshEnglishScopeSummary();
 }
 
 function getEnglishScopeOptions() {
+  const builtinStoryIds = new Set(["story_zoo", "story_kindergarten", "story_primary_school", "story_new_year_family_book"]);
+  const importedStories = getEnglishWordRecognitionImports()
+    .filter((entry) => entry.source.kind === "story" && entry.source.id)
+    .map((entry) => ({ id: `word_import:${entry.source.id}`, label: entry.source.label || entry.title, group: "sources", story: true }))
+    .filter((option) => !builtinStoryIds.has(option.id));
   return [
     { id: "all", label: "全部词汇", group: "current" },
-    { id: "stories_all", label: "全部 Story", group: "sources" },
-    { id: "story_zoo", label: "Story 1 · ZOO", group: "sources" },
-    { id: "story_kindergarten", label: "Story 2 · Kindergarten", group: "sources" },
-    { id: "story_primary_school", label: "Story 3 · Hello, School!", group: "sources" },
-    { id: "story_new_year_family_book", label: "Story 4 · Our New Year Family Book", group: "sources" },
+    { id: "stories_all", label: "全部 Story", group: "sources", storyParent: true },
+    { id: "story_zoo", label: "Story 1 · ZOO", group: "sources", story: true },
+    { id: "story_kindergarten", label: "Story 2 · Kindergarten", group: "sources", story: true },
+    { id: "story_primary_school", label: "Story 3 · Hello, School!", group: "sources", story: true },
+    { id: "story_new_year_family_book", label: "Story 4 · Our New Year Family Book", group: "sources", story: true },
+    ...importedStories,
     { id: "historical_age5_6_pdf", label: "5岁单词本", group: "sources" },
     { id: "beijing_grade1_semester_1", label: "一年级上册", group: "sources" },
     ...getTextbookUnitFilters(),
@@ -6788,6 +6850,114 @@ function getEnglishScopeOptions() {
     { id: "recent_unsure", label: "最近模糊", group: "review" },
     { id: "wordbook", label: "生词本", group: "wordbook" }
   ];
+}
+
+function normalizeEnglishScopes(value) {
+  const aliases = new Set(["today_pack", "daily_pack", "learned_learning", "learned", "learning", "preview", "mastered", "stories_core"]);
+  const valid = new Set(getEnglishScopeOptions().map((option) => option.id));
+  let scopes = unique((Array.isArray(value) ? value : [value]).map((scope) => String(scope || "")).filter((scope) => valid.has(scope) && !aliases.has(scope)));
+  if (scopes.includes("all")) return ["all"];
+  if (scopes.includes("stories_all")) scopes = scopes.filter((scope) => scope === "stories_all" || !getEnglishSpecificStoryScopeIds().includes(scope));
+  return scopes.length ? scopes : ["all"];
+}
+
+function getEnglishScopes() {
+  const scopes = normalizeEnglishScopes(englishProgress.settings?.scopes);
+  englishProgress.settings.scopes = scopes;
+  return scopes;
+}
+
+function getEnglishSpecificStoryScopeIds() {
+  return getEnglishScopeOptions().filter((option) => option.story).map((option) => option.id);
+}
+
+function toggleEnglishScope(scope) {
+  if (!getEnglishScopeOptions().some((option) => option.id === scope)) return;
+  const selected = new Set(getEnglishScopes());
+  const storyIds = getEnglishSpecificStoryScopeIds();
+  if (scope === "all") {
+    selected.clear();
+    selected.add("all");
+  } else if (scope === "stories_all") {
+    const wasChecked = selected.has(scope);
+    selected.delete("all");
+    selected.delete("stories_all");
+    storyIds.forEach((id) => selected.delete(id));
+    if (!wasChecked) selected.add("stories_all");
+  } else {
+    selected.delete("all");
+    if (storyIds.includes(scope)) selected.delete("stories_all");
+    selected.has(scope) ? selected.delete(scope) : selected.add(scope);
+  }
+  applyEnglishScopes([...selected]);
+}
+
+function applyEnglishScopes(scopes) {
+  englishProgress.settings.scopes = normalizeEnglishScopes(scopes);
+  resetEnglishScopeTransientState();
+  saveEnglishProgress();
+  renderEnglishRecognition();
+}
+
+function resetEnglishScopeTransientState() {
+  englishPage = 0;
+  currentEnglishWord = null;
+  selectedEnglishCardId = "";
+  englishPhoneticVisible = {};
+  englishProgress.meaningVisible = {};
+  resetEnglishExamplePanel();
+}
+
+function refreshEnglishScopeSummary() {
+  const summary = $("#englishScopeSummary");
+  if (!summary) return;
+  const options = new Map(getEnglishScopeOptions().map((option) => [option.id, option.label]));
+  const labels = getEnglishScopes().map((scope) => options.get(scope)).filter(Boolean);
+  const text = labels.length === 1 ? labels[0] : `已选 ${labels.length} 项 · ${labels.slice(0, 2).join("、")}`;
+  summary.textContent = window.matchMedia("(max-width: 420px)").matches && labels.length > 1 ? `已选 ${labels.length} 项` : text;
+  summary.title = labels.join("、");
+  $("#englishScopeTrigger")?.setAttribute("aria-label", `练习范围：${labels.join("、")}`);
+}
+
+function getEnglishScopeMenuItems() {
+  return $$("#englishScopeMenu [data-english-scope]");
+}
+
+function focusEnglishScopeItem(scope) {
+  getEnglishScopeMenuItems().find((item) => item.dataset.englishScope === scope)?.focus();
+}
+
+function openEnglishScopeMenu(focus = "") {
+  const menu = $("#englishScopeMenu");
+  const trigger = $("#englishScopeTrigger");
+  refreshEnglishScopeOptions();
+  menu.hidden = false;
+  trigger.setAttribute("aria-expanded", "true");
+  positionEnglishScopeMenu();
+  if (focus) (focus === "last" ? getEnglishScopeMenuItems().at(-1) : getEnglishScopeMenuItems()[0])?.focus();
+}
+
+function closeEnglishScopeMenu(returnFocus = false) {
+  const menu = $("#englishScopeMenu");
+  const trigger = $("#englishScopeTrigger");
+  if (!menu || menu.hidden) return;
+  menu.hidden = true;
+  menu.style.removeProperty("max-height");
+  trigger.setAttribute("aria-expanded", "false");
+  if (returnFocus) trigger.focus();
+}
+
+function positionEnglishScopeMenu() {
+  const picker = $("#englishScopePicker");
+  const menu = $("#englishScopeMenu");
+  if (!picker || !menu || menu.hidden) return;
+  menu.classList.remove("open-up");
+  const pickerRect = picker.getBoundingClientRect();
+  const above = Math.max(176, pickerRect.top - 16);
+  const below = Math.max(176, window.innerHeight - pickerRect.bottom - 16);
+  const openUp = below < Math.min(menu.scrollHeight, window.innerHeight * 0.62) && above > below;
+  menu.classList.toggle("open-up", openUp);
+  menu.style.maxHeight = `${Math.min(window.innerHeight * 0.62, openUp ? above : below)}px`;
 }
 
 function getEnglishScopeOptionGroups() {
@@ -6823,19 +6993,25 @@ function getEnglishReviewCollections() {
 }
 
 function getEnglishScopeItems() {
-  const scope = englishProgress.settings?.scope || "all";
+  const scopes = getEnglishScopes();
+  if (scopes.includes("all")) return englishLibrary;
+  const byId = new Map();
+  scopes.forEach((scope) => getEnglishItemsForScope(scope).forEach((word) => byId.set(word.id, word)));
+  return [...byId.values()];
+}
+
+function getEnglishItemsForScope(scope) {
   if (scope === "all") return englishLibrary;
-  if (scope === "stories_all") return englishLibrary.filter((word) => word.sources.some((source) => source.startsWith("story_")));
+  if (scope === "stories_all") return englishLibrary.filter((word) => word.sources.some((source) => getEnglishCardSourceRecord(source, word.sourceKinds?.[source])?.kind === "story"));
   if (scope === "review" || scope === "recent_unknown" || scope === "recent_unsure") return getEnglishReviewCollections()[scope];
   if (scope === "wordbook") {
     return englishLibrary.filter((word) => Boolean(getEnglishWordbookEntry(word.id)));
   }
   if (scope === "historical_age5_6_pdf") return englishLibrary.filter((word) => word.sources.includes("historical_age5_6_pdf"));
-  if (scope === "grade_one_core") return englishLibrary.filter((word) => word.sources.includes("grade_one_core") && word.sources.every((source) => source === "grade_one_core"));
+  if (scope === "grade_one_core") return englishLibrary.filter((word) => word.sources.includes("grade_one_core"));
   if (scope === "beijing_grade1_semester_1") return englishLibrary.filter((word) => word.sources.some((source) => source === "beijing_grade1_semester_1" || source === "beijing_grade1_textbook" || source.startsWith("beijing_grade1_semester_1_unit_")));
   if (scope.startsWith("beijing_grade1_semester_1_unit_")) return englishLibrary.filter((word) => word.sources.includes(scope));
-  if (scope.startsWith("story_")) return englishLibrary.filter((word) => word.sources.includes(scope));
-  return englishLibrary;
+  return englishLibrary.filter((word) => word.sources.includes(scope));
 }
 
 function getEnglishWordWeight(word, progress, recentlyShownIds) {
@@ -6856,12 +7032,12 @@ function getEnglishWordWeight(word, progress, recentlyShownIds) {
 function renderEnglishRecognition() {
   const grid = $("#englishWordGrid");
   if (!grid) return;
-  if (["review", "recent_unknown", "recent_unsure"].includes(englishProgress.settings?.scope)) {
+  if (getEnglishScopes().some((scope) => ["review", "recent_unknown", "recent_unsure"].includes(scope))) {
     const settingsPanel = $("#englishSettingsPanel");
     if (settingsPanel) settingsPanel.hidden = false;
   }
   const pageTitle = $("#englishPageTitle");
-  if (pageTitle) pageTitle.textContent = englishProgress.settings?.scope === "wordbook" ? "生词本" : "单词认读";
+  if (pageTitle) pageTitle.textContent = getEnglishScopes().length === 1 && getEnglishScopes()[0] === "wordbook" ? "生词本" : "单词认读";
   const sorted = getWeightedEnglishScopeItems();
   const pageSize = getEnglishPageSize();
   const totalPages = Math.max(1, Math.ceil(sorted.length / pageSize));
@@ -6896,23 +7072,19 @@ function getEnglishTotalPages() {
 function openEnglishWordbook(scope = "wordbook") {
   const requestedScope = String(scope || "wordbook");
   const validScope = getEnglishScopeOptions().some((option) => option.id === requestedScope) ? requestedScope : "wordbook";
-  englishProgress.settings.scope = validScope;
+  englishProgress.settings.scopes = [validScope];
+  resetEnglishScopeTransientState();
   saveEnglishProgress();
-  englishPage = 0;
-  currentEnglishWord = null;
-  resetEnglishExamplePanel();
   showView("word-recognition");
   renderEnglishSettings();
   return true;
 }
 
 function openEnglishRecognition() {
-  englishProgress.settings.scope = "all";
+  englishProgress.settings.scopes = ["all"];
+  resetEnglishScopeTransientState();
   saveEnglishProgress();
   refreshEnglishScopeOptions();
-  englishPage = 0;
-  currentEnglishWord = null;
-  resetEnglishExamplePanel();
   showView("word-recognition");
   return true;
 }
@@ -6996,9 +7168,7 @@ function replaceSingleEnglishCard(cardIndex, oldWord) {
     return;
   }
   if ("speechSynthesis" in window) speechSynthesis.cancel();
-  const leavesCurrentScope = englishProgress.settings?.scope === "wordbook"
-    ? !getEnglishWordbookEntry(oldWord.id)
-    : ["review", "recent_unknown", "recent_unsure"].includes(englishProgress.settings?.scope) && !getEnglishScopeItems().some((word) => word.id === oldWord.id);
+  const leavesCurrentScope = !getEnglishScopeItems().some((word) => word.id === oldWord.id);
   if (leavesCurrentScope) {
     englishVisibleWords.splice(index, 1);
     renderEnglishRecognition();
@@ -7116,7 +7286,6 @@ function needsEnglishReview(progress) {
 function renderEnglishSettings() {
   if (!$("#englishSettingsPanel")) return;
   refreshEnglishScopeOptions();
-  $("#englishScopeSelect").value = englishProgress.settings?.scope || "all";
   $("#englishVoiceSelect").value = englishProgress.settings?.voiceLang || "en-US";
   const collections = getEnglishReviewCollections();
   const review = collections.review.slice(0, 16);
@@ -8072,7 +8241,6 @@ function confirmLearningPackImport(options = {}) {
   if (pendingLearningPackPreview.vocabularyOnly) {
     const preview = pendingLearningPackPreview;
     const result = importLearningPack(preview.pack, preview);
-    englishProgress.settings.scope = "all";
     saveEnglishProgress();
     renderLearningPackSuccess(preview.pack, result);
     refreshEnglishScopeOptions();
@@ -8089,7 +8257,6 @@ function confirmLearningPackImport(options = {}) {
   const result = importLearningPack(pendingLearningPackPreview.pack, pendingLearningPackPreview);
   saveState();
   englishLibrary = buildEnglishWordLibrary();
-  englishProgress.settings.scope = "all";
   saveEnglishProgress();
   refreshEnglishScopeOptions();
   generatePracticeFromLearningPack(pendingLearningPackPreview.pack, result);
