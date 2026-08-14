@@ -151,8 +151,8 @@ const ENGLISH_BLOCK_EXERCISE_CACHE_KEY = "english-block-exercise-batches-v1";
 const ENGLISH_BLOCK_SELECTED_PATTERN_KEY = "english-blocks-selected-pattern-id-v1";
 const ENGLISH_BLOCK_SOURCE_FILTER_KEY = "english-blocks-source-filter-v1";
 const APP_METADATA = {
-  version: "v3.9.22",
-  buildId: "2026-08-14T23:30:00+08:00",
+  version: "v3.9.23",
+  buildId: "2026-08-14T23:51:12+08:00",
   product: "学习星球"
 };
 const ENGLISH_BLOCK_EXAMPLE_LEVEL = APP_METADATA.version;
@@ -4157,7 +4157,7 @@ function bindEnglishRecognition() {
     } else if (event.key === "Tab") {
       event.preventDefault();
       closeEnglishScopeMenu();
-      (event.shiftKey ? scopeTrigger : wordbookSourceTrigger)?.focus();
+      (event.shiftKey ? scopeTrigger : $("#englishVoiceSelect"))?.focus();
     }
   });
   wordbookSourceTrigger.addEventListener("click", () => wordbookSourceMenu.hidden ? openEnglishWordbookSourceMenu() : closeEnglishWordbookSourceMenu());
@@ -6723,7 +6723,8 @@ function loadEnglishProgress() {
         ...fallback.settings,
         ...parsedSettings,
         scopes: normalizeEnglishScopes(Array.isArray(parsedSettings.scopes) ? parsedSettings.scopes : parsedSettings.scope),
-        wordbookSourceScopes: normalizeEnglishWordbookSourceScopes(parsedSettings.wordbookSourceScopes)
+        wordbookSourceScopes: normalizeEnglishWordbookSourceScopes(parsedSettings.wordbookSourceScopes),
+        pageMode: normalizeEnglishSettingsMode(parsedSettings.pageMode, Array.isArray(parsedSettings.scopes) ? parsedSettings.scopes : parsedSettings.scope)
       }
     };
     delete migrated.settings.scope;
@@ -6732,6 +6733,7 @@ function loadEnglishProgress() {
       parsedSettings.scope !== undefined ||
       JSON.stringify(parsedSettings.scopes) !== JSON.stringify(migrated.settings.scopes) ||
       JSON.stringify(parsedSettings.wordbookSourceScopes) !== JSON.stringify(migrated.settings.wordbookSourceScopes) ||
+      parsedSettings.pageMode !== migrated.settings.pageMode ||
       JSON.stringify(parsed.assessment) !== JSON.stringify(migrated.assessment)
     ) {
       localStorage.setItem(ENGLISH_PROGRESS_KEY, JSON.stringify(migrated));
@@ -6755,7 +6757,8 @@ function makeEnglishProgress() {
     settings: {
       voiceLang: "en-US",
       scopes: ["all"],
-      wordbookSourceScopes: ["all"]
+      wordbookSourceScopes: ["all"],
+      pageMode: "recognition"
     }
   };
 }
@@ -6763,6 +6766,7 @@ function makeEnglishProgress() {
 function makeEnglishAssessment() {
   return {
     active: false,
+    mode: "recognition",
     scopes: [],
     remainingIds: [],
     initialCount: 0,
@@ -6779,12 +6783,27 @@ function normalizeEnglishAssessment(value) {
   const initialCount = Math.max(remainingIds.length, Math.floor(Number(value.initialCount) || remainingIds.length));
   return {
     active: true,
+    mode: normalizeEnglishSettingsMode(value.mode, value.scopes),
     scopes: normalizeEnglishScopes(value.scopes),
     remainingIds,
     initialCount,
     answeredCount: Math.max(0, Math.min(initialCount, initialCount - remainingIds.length)),
     startedAt: typeof value.startedAt === "string" ? value.startedAt : ""
   };
+}
+
+function normalizeEnglishSettingsMode(value, scopes = []) {
+  if (["recognition", "wordbook"].includes(value)) return value;
+  const legacyScopes = Array.isArray(scopes) ? scopes : [scopes];
+  return legacyScopes.length === 1 && legacyScopes[0] === "wordbook" ? "wordbook" : "recognition";
+}
+
+function getEnglishSettingsMode() {
+  const assessment = englishProgress.assessment;
+  const mode = normalizeEnglishSettingsMode(assessment?.active ? assessment.mode : englishProgress.settings?.pageMode, assessment?.active ? assessment.scopes : englishProgress.settings?.scopes);
+  if (assessment?.active) assessment.mode = mode;
+  else englishProgress.settings.pageMode = mode;
+  return mode;
 }
 
 function saveEnglishProgress() {
@@ -7250,6 +7269,7 @@ function startEnglishAssessment() {
   const remainingIds = unique(items.map((word) => word.id));
   englishProgress.assessment = {
     active: true,
+    mode: getEnglishSettingsMode(),
     scopes: [...getEnglishScopes()],
     remainingIds,
     initialCount: remainingIds.length,
@@ -7291,12 +7311,13 @@ function renderEnglishRecognition() {
   const grid = $("#englishWordGrid");
   if (!grid) return;
   const assessment = englishProgress.assessment?.active ? englishProgress.assessment : null;
+  const settingsMode = getEnglishSettingsMode();
   if (getEnglishScopes().some((scope) => ["review", "recent_unknown", "recent_unsure"].includes(scope))) {
     const settingsPanel = $("#englishSettingsPanel");
     if (settingsPanel) settingsPanel.hidden = false;
   }
   const pageTitle = $("#englishPageTitle");
-  if (pageTitle) pageTitle.textContent = assessment ? "摸底测试" : getEnglishScopes().length === 1 && getEnglishScopes()[0] === "wordbook" ? "生词本" : "单词认读";
+  if (pageTitle) pageTitle.textContent = assessment ? "摸底测试" : settingsMode === "wordbook" ? "生词本" : "单词认读";
   const sorted = getWeightedEnglishScopeItems();
   const pageSize = getEnglishPageSize();
   const totalPages = Math.max(1, Math.ceil(sorted.length / pageSize));
@@ -7335,6 +7356,7 @@ function openEnglishWordbook(scope = "wordbook") {
   if (!englishProgress.assessment?.active) {
     const requestedScope = String(scope || "wordbook");
     const validScope = getEnglishScopeOptions().some((option) => option.id === requestedScope) ? requestedScope : "wordbook";
+    englishProgress.settings.pageMode = "wordbook";
     englishProgress.settings.scopes = [validScope];
     resetEnglishScopeTransientState();
     saveEnglishProgress();
@@ -7346,6 +7368,7 @@ function openEnglishWordbook(scope = "wordbook") {
 
 function openEnglishRecognition() {
   if (!englishProgress.assessment?.active) {
+    englishProgress.settings.pageMode = "recognition";
     englishProgress.settings.scopes = ["all"];
     resetEnglishScopeTransientState();
     saveEnglishProgress();
@@ -7568,6 +7591,15 @@ function needsEnglishReview(progress) {
 
 function renderEnglishSettings() {
   if (!$("#englishSettingsPanel")) return;
+  const mode = getEnglishSettingsMode();
+  const panel = $("#englishSettingsPanel");
+  const recognitionField = $("#englishRecognitionScopeField");
+  const wordbookField = $("#englishWordbookScopeField");
+  panel.dataset.englishSettingsMode = mode;
+  recognitionField.hidden = mode !== "recognition";
+  wordbookField.hidden = mode !== "wordbook";
+  if (recognitionField.hidden) closeEnglishScopeMenu();
+  if (wordbookField.hidden) closeEnglishWordbookSourceMenu();
   refreshEnglishScopeOptions();
   refreshEnglishWordbookSourceOptions();
   refreshEnglishAssessmentControls();
@@ -7577,9 +7609,11 @@ function renderEnglishSettings() {
   const recentUnknown = collections.recent_unknown.slice(0, 10);
   const recentUnsure = collections.recent_unsure.slice(0, 10);
   $("#englishReviewLists").innerHTML = `
-    ${renderEnglishWordList("重点复习 / Review", review)}
-    ${renderEnglishWordList("最近错误 / Unknown", recentUnknown)}
-    ${renderEnglishWordList("最近模糊 / Unsure", recentUnsure)}
+    <section class="english-review-group" aria-label="学习记录词库">
+      ${renderEnglishWordList("重点复习", "Review", review)}
+      ${renderEnglishWordList("最近错误", "Unknown", recentUnknown)}
+      ${renderEnglishWordList("最近模糊", "Unsure", recentUnsure)}
+    </section>
   `;
 }
 
@@ -7592,6 +7626,7 @@ function refreshEnglishAssessmentControls() {
     button.setAttribute("aria-pressed", String(active));
     button.setAttribute("aria-label", active ? "结束摸底测试" : "开始摸底测试");
     button.title = active ? "再次点击结束本轮摸底测试" : "按当前勾选词库开始摸底测试";
+    button.textContent = active ? "摸底测试中" : "摸底测试";
   }
   if (meta) {
     meta.textContent = active
@@ -7604,6 +7639,9 @@ function refreshEnglishAssessmentControls() {
     if (!trigger) return;
     trigger.disabled = active;
     trigger.setAttribute("aria-disabled", String(active));
+  });
+  [$("#englishScopeLockMeta"), $("#englishWordbookScopeLockMeta")].forEach((status) => {
+    if (status) status.hidden = !active;
   });
   if (active) {
     closeEnglishScopeMenu();
@@ -7619,12 +7657,12 @@ function getEnglishWordsByProgress(predicate) {
     .map((entry) => entry.word);
 }
 
-function renderEnglishWordList(title, words) {
+function renderEnglishWordList(title, subtitle, words) {
   return `
     <div class="english-list">
-      <strong>${title}</strong>
+      <div class="english-list-heading"><strong>${title}</strong><span>${subtitle}</span></div>
       <div class="review-targets">
-        ${words.length ? words.map((word) => `<span title="${escapeHtml(word.chinese)}">${escapeHtml(word.text)}</span>`).join("") : "<span>暂无</span>"}
+        ${words.length ? words.map((word) => `<span title="${escapeHtml(word.chinese)}">${escapeHtml(word.text)}</span>`).join("") : '<span class="english-list-empty">暂无</span>'}
       </div>
     </div>
   `;

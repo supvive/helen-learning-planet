@@ -5,14 +5,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="helen-api-origin" content="https://helen-learning-planet-api.vercel.app" />
     <title>学习星球 Learning Planet</title>
-    <link rel="stylesheet" href="./styles.css?v=v3.9.22" />
+    <link rel="stylesheet" href="./styles.css?v=v3.9.23" />
   </head>
   <body>
     <div class="ambient" aria-hidden="true"></div>
 
     <header class="topbar">
       <a class="brand" href="#daily" aria-label="学习星球 Learning Planet">
-        <img class="brand-mark" src="./assets/brand/learning-planet-star-page.svg?v=v3.9.22" alt="" width="44" height="44" />
+        <img class="brand-mark" src="./assets/brand/learning-planet-star-page.svg?v=v3.9.23" alt="" width="44" height="44" />
         <span>
           <strong>学习星球</strong>
           <em>Learning Planet</em>
@@ -172,49 +172,54 @@
           <div id="englishWordGrid" class="english-word-grid"></div>
         </section>
 
-        <section id="englishSettingsPanel" class="surface english-settings">
-          <div class="section-title">
-            <div>
-              <p>英语设置 / English Settings</p>
-              <h2>家长设置</h2>
-            </div>
-          </div>
+        <section id="englishSettingsPanel" class="surface english-settings" data-english-settings-mode="recognition">
+          <header class="english-settings-header">
+            <h2>家长设置</h2>
+            <p>English Settings</p>
+          </header>
           <div class="english-settings-grid">
-            <label>
-              练习范围 / Scope
+            <div id="englishRecognitionScopeField" class="english-setting-field" data-english-settings-for="recognition">
+              <div class="english-setting-label"><span>练习范围</span><small>Scope</small></div>
               <div id="englishScopePicker" class="english-scope-picker">
-                <button id="englishScopeTrigger" class="english-scope-trigger" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="englishScopeMenu">
+                <button id="englishScopeTrigger" class="english-scope-trigger" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="englishScopeMenu" aria-describedby="englishScopeLockMeta">
                   <span id="englishScopeSummary" class="english-scope-summary">全部词汇</span>
-                  <span class="english-scope-chevron" aria-hidden="true">⌄</span>
+                  <span class="english-scope-chevron" aria-hidden="true"><svg viewBox="0 0 16 16" focusable="false"><path d="m3.5 6 4.5 4 4.5-4" /></svg></span>
                 </button>
                 <div id="englishScopeMenu" class="english-scope-menu" role="menu" aria-label="练习范围" hidden></div>
               </div>
-            </label>
-            <label>
-              生词本词库 / Wordbook Sources
+              <small id="englishScopeLockMeta" class="english-setting-status" hidden>测试中，范围已锁定</small>
+            </div>
+            <div id="englishWordbookScopeField" class="english-setting-field" data-english-settings-for="wordbook" hidden>
+              <div class="english-setting-label"><span>生词本词库</span><small>Wordbook Sources</small></div>
               <div id="englishWordbookSourcePicker" class="english-scope-picker">
-                <button id="englishWordbookSourceTrigger" class="english-scope-trigger" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="englishWordbookSourceMenu">
+                <button id="englishWordbookSourceTrigger" class="english-scope-trigger" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="englishWordbookSourceMenu" aria-describedby="englishWordbookScopeLockMeta">
                   <span id="englishWordbookSourceSummary" class="english-scope-summary">全部生词</span>
-                  <span class="english-scope-chevron" aria-hidden="true">⌄</span>
+                  <span class="english-scope-chevron" aria-hidden="true"><svg viewBox="0 0 16 16" focusable="false"><path d="m3.5 6 4.5 4 4.5-4" /></svg></span>
                 </button>
                 <div id="englishWordbookSourceMenu" class="english-scope-menu" role="menu" aria-label="生词本来源词库" hidden></div>
               </div>
-            </label>
-            <label>
-              发音口音 / Voice
-              <select id="englishVoiceSelect">
-                <option value="en-US">美式英语 / en-US</option>
-                <option value="en-GB">英式英语 / en-GB</option>
-              </select>
-            </label>
-            <div class="english-assessment-control">
-              <span>摸底测试 / Assessment</span>
-              <button id="englishAssessmentBtn" class="english-assessment-toggle" type="button" aria-pressed="false">摸底测试</button>
+              <small id="englishWordbookScopeLockMeta" class="english-setting-status" hidden>测试中，范围已锁定</small>
+            </div>
+            <div class="english-setting-field">
+              <label class="english-setting-label" for="englishVoiceSelect"><span>发音口音</span><small>Voice</small></label>
+              <div class="english-select-wrap">
+                <select id="englishVoiceSelect">
+                  <option value="en-US">美式英语 / en-US</option>
+                  <option value="en-GB">英式英语 / en-GB</option>
+                </select>
+                <svg class="english-select-chevron" viewBox="0 0 16 16" focusable="false" aria-hidden="true"><path d="m3.5 6 4.5 4 4.5-4" /></svg>
+              </div>
+            </div>
+            <div class="english-setting-field english-assessment-control">
+              <div class="english-setting-label"><span>摸底测试</span><small>Assessment</small></div>
+              <button id="englishAssessmentBtn" class="english-assessment-toggle" type="button" aria-pressed="false" aria-describedby="englishAssessmentMeta">摸底测试</button>
               <small id="englishAssessmentMeta">按当前勾选词库生成一次性测试</small>
             </div>
-            <button id="englishResetBtn" class="button warning" type="button">重置英语记录</button>
           </div>
           <div id="englishReviewLists" class="english-review-lists"></div>
+          <footer class="english-settings-footer">
+            <button id="englishResetBtn" class="english-reset-button" type="button">重置英语记录…</button>
+          </footer>
         </section>
       </section>
 
@@ -353,11 +358,11 @@
       </section>
     </main>
 
-    <script src="./data/learning-history/helen-recognition-history-v1.js?v=v3.9.22"></script>
-    <script src="./data/learning-packs/builtin-learning-packs.js?v=v3.9.22"></script>
-    <script src="./data/english-libraries/hello-school-32-lesson-library.js?v=v3.9.22"></script>
-    <script src="./data/english-libraries/our-new-year-family-book-revision-b.js?v=v3.9.22"></script>
-    <script src="./data/english-libraries/allen-v3.9.18-team-editorial-examples-approved-v1.js?v=v3.9.22"></script>
-    <script src="./app.js?v=v3.9.22"></script>
+    <script src="./data/learning-history/helen-recognition-history-v1.js?v=v3.9.23"></script>
+    <script src="./data/learning-packs/builtin-learning-packs.js?v=v3.9.23"></script>
+    <script src="./data/english-libraries/hello-school-32-lesson-library.js?v=v3.9.23"></script>
+    <script src="./data/english-libraries/our-new-year-family-book-revision-b.js?v=v3.9.23"></script>
+    <script src="./data/english-libraries/allen-v3.9.18-team-editorial-examples-approved-v1.js?v=v3.9.23"></script>
+    <script src="./app.js?v=v3.9.23"></script>
   </body>
 </html>
