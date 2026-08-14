@@ -113,7 +113,8 @@ const ENGLISH_CARD_SOURCE_REGISTRY = {
   historical_age5_6_pdf: { kind: "library", label: "5岁单词本" },
   beijing_grade1_semester_1: { kind: "library", label: "一年级上册" },
   beijing_grade1_textbook: { kind: "library", label: "一年级上册" },
-  grade_one_core: { kind: "library", label: "一年级扩展" }
+  grade_one_core: { kind: "library", label: "一年级扩展" },
+  xueersi_library: { kind: "library", label: "学而思词库" }
 };
 function normalizeEnglishSourceId(value) {
   return String(value || "").trim().toLowerCase();
@@ -150,8 +151,8 @@ const ENGLISH_BLOCK_EXERCISE_CACHE_KEY = "english-block-exercise-batches-v1";
 const ENGLISH_BLOCK_SELECTED_PATTERN_KEY = "english-blocks-selected-pattern-id-v1";
 const ENGLISH_BLOCK_SOURCE_FILTER_KEY = "english-blocks-source-filter-v1";
 const APP_METADATA = {
-  version: "v3.9.21",
-  buildId: "2026-08-13T00:00:00+08:00",
+  version: "v3.9.22",
+  buildId: "2026-08-14T23:30:00+08:00",
   product: "学习星球"
 };
 const ENGLISH_BLOCK_EXAMPLE_LEVEL = APP_METADATA.version;
@@ -4116,6 +4117,9 @@ function bindEnglishRecognition() {
   const scopePicker = $("#englishScopePicker");
   const scopeTrigger = $("#englishScopeTrigger");
   const scopeMenu = $("#englishScopeMenu");
+  const wordbookSourcePicker = $("#englishWordbookSourcePicker");
+  const wordbookSourceTrigger = $("#englishWordbookSourceTrigger");
+  const wordbookSourceMenu = $("#englishWordbookSourceMenu");
   scopeTrigger.addEventListener("click", () => scopeMenu.hidden ? openEnglishScopeMenu() : closeEnglishScopeMenu());
   scopeTrigger.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
@@ -4153,20 +4157,64 @@ function bindEnglishRecognition() {
     } else if (event.key === "Tab") {
       event.preventDefault();
       closeEnglishScopeMenu();
-      (event.shiftKey ? scopeTrigger : $("#englishVoiceSelect"))?.focus();
+      (event.shiftKey ? scopeTrigger : wordbookSourceTrigger)?.focus();
+    }
+  });
+  wordbookSourceTrigger.addEventListener("click", () => wordbookSourceMenu.hidden ? openEnglishWordbookSourceMenu() : closeEnglishWordbookSourceMenu());
+  wordbookSourceTrigger.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeEnglishWordbookSourceMenu(true);
+      return;
+    }
+    if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
+    event.preventDefault();
+    openEnglishWordbookSourceMenu(event.key === "ArrowUp" ? "last" : "first");
+  });
+  wordbookSourceMenu.addEventListener("click", (event) => {
+    const item = event.target.closest("[data-english-wordbook-source]");
+    if (!item) return;
+    toggleEnglishWordbookSourceScope(item.dataset.englishWordbookSource);
+    focusEnglishWordbookSourceItem(item.dataset.englishWordbookSource);
+  });
+  wordbookSourceMenu.addEventListener("keydown", (event) => {
+    const items = getEnglishWordbookSourceMenuItems();
+    const current = Math.max(0, items.indexOf(document.activeElement));
+    let next = null;
+    if (event.key === "ArrowDown") next = (current + 1) % items.length;
+    if (event.key === "ArrowUp") next = (current - 1 + items.length) % items.length;
+    if (event.key === "Home") next = 0;
+    if (event.key === "End") next = items.length - 1;
+    if (next !== null) {
+      event.preventDefault();
+      items[next]?.focus();
+    } else if ([" ", "Enter"].includes(event.key)) {
+      event.preventDefault();
+      document.activeElement?.click();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      closeEnglishWordbookSourceMenu(true);
+    } else if (event.key === "Tab") {
+      event.preventDefault();
+      closeEnglishWordbookSourceMenu();
+      (event.shiftKey ? wordbookSourceTrigger : $("#englishVoiceSelect"))?.focus();
     }
   });
   document.addEventListener("click", (event) => {
     if (!event.composedPath().includes(scopePicker)) closeEnglishScopeMenu();
+    if (!event.composedPath().includes(wordbookSourcePicker)) closeEnglishWordbookSourceMenu();
   });
   window.addEventListener("resize", () => {
     refreshEnglishScopeSummary();
+    refreshEnglishWordbookSourceSummary();
     if (!scopeMenu.hidden) positionEnglishScopeMenu();
+    if (!wordbookSourceMenu.hidden) positionEnglishWordbookSourceMenu();
   });
   $("#englishVoiceSelect").addEventListener("change", (event) => {
     englishProgress.settings.voiceLang = event.target.value;
     saveEnglishProgress();
   });
+  $("#englishAssessmentBtn").addEventListener("click", toggleEnglishAssessment);
   $("#englishResetBtn").addEventListener("click", resetEnglishProgress);
 }
 
@@ -6580,20 +6628,23 @@ function getDynamicEnglishSourceGroups() {
 }
 
 function getEnglishWordRecognitionImportSourceGroups() {
-  return getEnglishWordRecognitionImports().map((entry) => ({
-    source: `word_import:${entry.source.id}`,
-    sourceKind: entry.source.kind,
-    sourceLabel: entry.source.label,
-    words: (entry.words || []).map((card) => ({
-      ...card,
-      text: card.word,
-      normalized: card.word,
-      sourceLabel: entry.source.label,
-      importId: entry.importId,
-      importTitle: entry.title
-    })),
-    baseWeight: 7
-  }));
+  return getEnglishWordRecognitionImports().map((entry) => {
+    const registeredSource = getEnglishCardSourceRecord(entry.source.id, entry.source.kind);
+    return {
+      source: registeredSource ? entry.source.id : `word_import:${entry.source.id}`,
+      sourceKind: entry.source.kind,
+      sourceLabel: registeredSource?.label || entry.source.label || "",
+      words: (entry.words || []).map((card) => ({
+        ...card,
+        text: card.word,
+        normalized: card.word,
+        sourceLabel: registeredSource?.label || entry.source.label || "",
+        importId: entry.importId,
+        importTitle: entry.title
+      })),
+      baseWeight: 7
+    };
+  });
 }
 
 function getBeijingTextbookSourceGroups() {
@@ -6667,14 +6718,22 @@ function loadEnglishProgress() {
       wordbook: normalizeEnglishWordbook(parsed.wordbook),
       recentlyShownIds: Array.isArray(parsed.recentlyShownIds) ? parsed.recentlyShownIds.slice(0, 5) : [],
       dailyStats: parsed.dailyStats || {},
+      assessment: normalizeEnglishAssessment(parsed.assessment),
       settings: {
         ...fallback.settings,
         ...parsedSettings,
-        scopes: normalizeEnglishScopes(Array.isArray(parsedSettings.scopes) ? parsedSettings.scopes : parsedSettings.scope)
+        scopes: normalizeEnglishScopes(Array.isArray(parsedSettings.scopes) ? parsedSettings.scopes : parsedSettings.scope),
+        wordbookSourceScopes: normalizeEnglishWordbookSourceScopes(parsedSettings.wordbookSourceScopes)
       }
     };
     delete migrated.settings.scope;
-    if (removedCourseMetadata || parsedSettings.scope !== undefined || JSON.stringify(parsedSettings.scopes) !== JSON.stringify(migrated.settings.scopes)) {
+    if (
+      removedCourseMetadata ||
+      parsedSettings.scope !== undefined ||
+      JSON.stringify(parsedSettings.scopes) !== JSON.stringify(migrated.settings.scopes) ||
+      JSON.stringify(parsedSettings.wordbookSourceScopes) !== JSON.stringify(migrated.settings.wordbookSourceScopes) ||
+      JSON.stringify(parsed.assessment) !== JSON.stringify(migrated.assessment)
+    ) {
       localStorage.setItem(ENGLISH_PROGRESS_KEY, JSON.stringify(migrated));
     }
     return migrated;
@@ -6692,10 +6751,39 @@ function makeEnglishProgress() {
     wordbook: {},
     recentlyShownIds: [],
     dailyStats: {},
+    assessment: makeEnglishAssessment(),
     settings: {
       voiceLang: "en-US",
-      scopes: ["all"]
+      scopes: ["all"],
+      wordbookSourceScopes: ["all"]
     }
+  };
+}
+
+function makeEnglishAssessment() {
+  return {
+    active: false,
+    scopes: [],
+    remainingIds: [],
+    initialCount: 0,
+    answeredCount: 0,
+    startedAt: ""
+  };
+}
+
+function normalizeEnglishAssessment(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value) || value.active !== true) return makeEnglishAssessment();
+  const remainingIds = unique((Array.isArray(value.remainingIds) ? value.remainingIds : [])
+    .map((id) => canonicalEnglishWordKey(id))
+    .filter(Boolean));
+  const initialCount = Math.max(remainingIds.length, Math.floor(Number(value.initialCount) || remainingIds.length));
+  return {
+    active: true,
+    scopes: normalizeEnglishScopes(value.scopes),
+    remainingIds,
+    initialCount,
+    answeredCount: Math.max(0, Math.min(initialCount, initialCount - remainingIds.length)),
+    startedAt: typeof value.startedAt === "string" ? value.startedAt : ""
   };
 }
 
@@ -6827,6 +6915,30 @@ function refreshEnglishScopeOptions() {
   refreshEnglishScopeSummary();
 }
 
+function refreshEnglishWordbookSourceOptions() {
+  const menu = $("#englishWordbookSourceMenu");
+  if (!menu) return;
+  const selected = new Set(getEnglishWordbookSourceScopes());
+  const storyIds = getEnglishSpecificStoryScopeIds();
+  const groups = [
+    { id: "current", label: "生词本" },
+    { id: "sources", label: "来源词库" }
+  ];
+  const options = getEnglishWordbookSourceOptions();
+  menu.innerHTML = groups.map((group) => `
+    <section class="english-scope-group" role="group" aria-label="${escapeHtml(group.label)}">
+      <div class="english-scope-group-label" aria-hidden="true">${escapeHtml(group.label)}</div>
+      ${options.filter((option) => option.group === group.id).map((option) => {
+        const checked = option.id === "stories_all"
+          ? selected.has("stories_all") ? "true" : storyIds.some((id) => selected.has(id)) ? "mixed" : "false"
+          : selected.has(option.id) ? "true" : "false";
+        return `<button class="english-scope-option" role="menuitemcheckbox" aria-checked="${checked}" data-english-wordbook-source="${escapeHtml(option.id)}" type="button"><span class="english-scope-checkbox" aria-hidden="true"></span><span>${escapeHtml(option.label)}</span></button>`;
+      }).join("")}
+    </section>
+  `).join("");
+  refreshEnglishWordbookSourceSummary();
+}
+
 function getEnglishScopeOptions() {
   const builtinStoryIds = new Set(["story_zoo", "story_kindergarten", "story_primary_school", "story_new_year_family_book"]);
   const importedStories = getEnglishWordRecognitionImports()
@@ -6845,11 +6957,35 @@ function getEnglishScopeOptions() {
     { id: "beijing_grade1_semester_1", label: "一年级上册", group: "sources" },
     ...getTextbookUnitFilters(),
     { id: "grade_one_core", label: "一年级扩展", group: "sources" },
+    { id: "xueersi_library", label: "学而思词库", group: "sources" },
     { id: "review", label: "重点复习", group: "review" },
     { id: "recent_unknown", label: "最近错误", group: "review" },
     { id: "recent_unsure", label: "最近模糊", group: "review" },
     { id: "wordbook", label: "生词本", group: "wordbook" }
   ];
+}
+
+function getEnglishWordbookSourceOptions() {
+  return [
+    { id: "all", label: "全部生词", group: "current" },
+    ...getEnglishScopeOptions().filter((option) => option.group === "sources")
+  ];
+}
+
+function normalizeEnglishWordbookSourceScopes(value) {
+  const valid = new Set(getEnglishWordbookSourceOptions().map((option) => option.id));
+  let scopes = unique((Array.isArray(value) ? value : [value])
+    .map((scope) => String(scope || ""))
+    .filter((scope) => valid.has(scope)));
+  if (scopes.includes("all")) return ["all"];
+  if (scopes.includes("stories_all")) scopes = scopes.filter((scope) => scope === "stories_all" || !getEnglishSpecificStoryScopeIds().includes(scope));
+  return scopes.length ? scopes : ["all"];
+}
+
+function getEnglishWordbookSourceScopes() {
+  const scopes = normalizeEnglishWordbookSourceScopes(englishProgress.settings?.wordbookSourceScopes);
+  englishProgress.settings.wordbookSourceScopes = scopes;
+  return scopes;
 }
 
 function normalizeEnglishScopes(value) {
@@ -6872,6 +7008,7 @@ function getEnglishSpecificStoryScopeIds() {
 }
 
 function toggleEnglishScope(scope) {
+  if (englishProgress.assessment?.active) return;
   if (!getEnglishScopeOptions().some((option) => option.id === scope)) return;
   const selected = new Set(getEnglishScopes());
   const storyIds = getEnglishSpecificStoryScopeIds();
@@ -6893,7 +7030,32 @@ function toggleEnglishScope(scope) {
 }
 
 function applyEnglishScopes(scopes) {
+  if (englishProgress.assessment?.active) return;
   englishProgress.settings.scopes = normalizeEnglishScopes(scopes);
+  resetEnglishScopeTransientState();
+  saveEnglishProgress();
+  renderEnglishRecognition();
+}
+
+function toggleEnglishWordbookSourceScope(scope) {
+  if (englishProgress.assessment?.active || !getEnglishWordbookSourceOptions().some((option) => option.id === scope)) return;
+  const selected = new Set(getEnglishWordbookSourceScopes());
+  const storyIds = getEnglishSpecificStoryScopeIds();
+  if (scope === "all") {
+    selected.clear();
+    selected.add("all");
+  } else if (scope === "stories_all") {
+    const wasChecked = selected.has(scope);
+    selected.delete("all");
+    selected.delete("stories_all");
+    storyIds.forEach((id) => selected.delete(id));
+    if (!wasChecked) selected.add("stories_all");
+  } else {
+    selected.delete("all");
+    if (storyIds.includes(scope)) selected.delete("stories_all");
+    selected.has(scope) ? selected.delete(scope) : selected.add(scope);
+  }
+  englishProgress.settings.wordbookSourceScopes = normalizeEnglishWordbookSourceScopes([...selected]);
   resetEnglishScopeTransientState();
   saveEnglishProgress();
   renderEnglishRecognition();
@@ -6919,6 +7081,17 @@ function refreshEnglishScopeSummary() {
   $("#englishScopeTrigger")?.setAttribute("aria-label", `练习范围：${labels.join("、")}`);
 }
 
+function refreshEnglishWordbookSourceSummary() {
+  const summary = $("#englishWordbookSourceSummary");
+  if (!summary) return;
+  const options = new Map(getEnglishWordbookSourceOptions().map((option) => [option.id, option.label]));
+  const labels = getEnglishWordbookSourceScopes().map((scope) => options.get(scope)).filter(Boolean);
+  const text = labels.length === 1 ? labels[0] : `已选 ${labels.length} 项 · ${labels.slice(0, 2).join("、")}`;
+  summary.textContent = window.matchMedia("(max-width: 420px)").matches && labels.length > 1 ? `已选 ${labels.length} 项` : text;
+  summary.title = labels.join("、");
+  $("#englishWordbookSourceTrigger")?.setAttribute("aria-label", `生词本来源：${labels.join("、")}`);
+}
+
 function getEnglishScopeMenuItems() {
   return $$("#englishScopeMenu [data-english-scope]");
 }
@@ -6928,8 +7101,10 @@ function focusEnglishScopeItem(scope) {
 }
 
 function openEnglishScopeMenu(focus = "") {
+  if (englishProgress.assessment?.active) return;
   const menu = $("#englishScopeMenu");
   const trigger = $("#englishScopeTrigger");
+  closeEnglishWordbookSourceMenu();
   refreshEnglishScopeOptions();
   menu.hidden = false;
   trigger.setAttribute("aria-expanded", "true");
@@ -6948,8 +7123,44 @@ function closeEnglishScopeMenu(returnFocus = false) {
 }
 
 function positionEnglishScopeMenu() {
-  const picker = $("#englishScopePicker");
-  const menu = $("#englishScopeMenu");
+  positionEnglishMultiSelectMenu($("#englishScopePicker"), $("#englishScopeMenu"));
+}
+
+function getEnglishWordbookSourceMenuItems() {
+  return $$("#englishWordbookSourceMenu [data-english-wordbook-source]");
+}
+
+function focusEnglishWordbookSourceItem(scope) {
+  getEnglishWordbookSourceMenuItems().find((item) => item.dataset.englishWordbookSource === scope)?.focus();
+}
+
+function openEnglishWordbookSourceMenu(focus = "") {
+  if (englishProgress.assessment?.active) return;
+  const menu = $("#englishWordbookSourceMenu");
+  const trigger = $("#englishWordbookSourceTrigger");
+  closeEnglishScopeMenu();
+  refreshEnglishWordbookSourceOptions();
+  menu.hidden = false;
+  trigger.setAttribute("aria-expanded", "true");
+  positionEnglishWordbookSourceMenu();
+  if (focus) (focus === "last" ? getEnglishWordbookSourceMenuItems().at(-1) : getEnglishWordbookSourceMenuItems()[0])?.focus();
+}
+
+function closeEnglishWordbookSourceMenu(returnFocus = false) {
+  const menu = $("#englishWordbookSourceMenu");
+  const trigger = $("#englishWordbookSourceTrigger");
+  if (!menu || menu.hidden) return;
+  menu.hidden = true;
+  menu.style.removeProperty("max-height");
+  trigger.setAttribute("aria-expanded", "false");
+  if (returnFocus) trigger.focus();
+}
+
+function positionEnglishWordbookSourceMenu() {
+  positionEnglishMultiSelectMenu($("#englishWordbookSourcePicker"), $("#englishWordbookSourceMenu"));
+}
+
+function positionEnglishMultiSelectMenu(picker, menu) {
   if (!picker || !menu || menu.hidden) return;
   menu.classList.remove("open-up");
   const pickerRect = picker.getBoundingClientRect();
@@ -6992,8 +7203,15 @@ function getEnglishReviewCollections() {
   };
 }
 
-function getEnglishScopeItems() {
-  const scopes = getEnglishScopes();
+function getEnglishScopeItems(options = {}) {
+  if (!options.ignoreAssessment && englishProgress.assessment?.active) {
+    const byId = new Map(englishLibrary.map((word) => [word.id, word]));
+    return (englishProgress.assessment.remainingIds || []).map((id) => byId.get(id)).filter(Boolean);
+  }
+  return getEnglishScopeItemsForScopes(getEnglishScopes());
+}
+
+function getEnglishScopeItemsForScopes(scopes) {
   if (scopes.includes("all")) return englishLibrary;
   const byId = new Map();
   scopes.forEach((scope) => getEnglishItemsForScope(scope).forEach((word) => byId.set(word.id, word)));
@@ -7005,13 +7223,53 @@ function getEnglishItemsForScope(scope) {
   if (scope === "stories_all") return englishLibrary.filter((word) => word.sources.some((source) => getEnglishCardSourceRecord(source, word.sourceKinds?.[source])?.kind === "story"));
   if (scope === "review" || scope === "recent_unknown" || scope === "recent_unsure") return getEnglishReviewCollections()[scope];
   if (scope === "wordbook") {
-    return englishLibrary.filter((word) => Boolean(getEnglishWordbookEntry(word.id)));
+    const members = englishLibrary.filter((word) => Boolean(getEnglishWordbookEntry(word.id)));
+    const sourceScopes = getEnglishWordbookSourceScopes();
+    if (sourceScopes.includes("all")) return members;
+    const sourceIds = new Set();
+    sourceScopes.forEach((sourceScope) => getEnglishItemsForScope(sourceScope).forEach((word) => sourceIds.add(word.id)));
+    return members.filter((word) => sourceIds.has(word.id));
   }
   if (scope === "historical_age5_6_pdf") return englishLibrary.filter((word) => word.sources.includes("historical_age5_6_pdf"));
   if (scope === "grade_one_core") return englishLibrary.filter((word) => word.sources.includes("grade_one_core"));
   if (scope === "beijing_grade1_semester_1") return englishLibrary.filter((word) => word.sources.some((source) => source === "beijing_grade1_semester_1" || source === "beijing_grade1_textbook" || source.startsWith("beijing_grade1_semester_1_unit_")));
   if (scope.startsWith("beijing_grade1_semester_1_unit_")) return englishLibrary.filter((word) => word.sources.includes(scope));
   return englishLibrary.filter((word) => word.sources.includes(scope));
+}
+
+function toggleEnglishAssessment() {
+  return englishProgress.assessment?.active ? endEnglishAssessment() : startEnglishAssessment();
+}
+
+function startEnglishAssessment() {
+  const items = getEnglishScopeItems({ ignoreAssessment: true });
+  if (!items.length) {
+    window.alert?.("当前勾选范围没有可测试的单词。请先选择至少一个有内容的词库。");
+    return false;
+  }
+  const remainingIds = unique(items.map((word) => word.id));
+  englishProgress.assessment = {
+    active: true,
+    scopes: [...getEnglishScopes()],
+    remainingIds,
+    initialCount: remainingIds.length,
+    answeredCount: 0,
+    startedAt: new Date().toISOString()
+  };
+  closeEnglishScopeMenu();
+  closeEnglishWordbookSourceMenu();
+  resetEnglishScopeTransientState();
+  saveEnglishProgress();
+  renderEnglishRecognition();
+  return true;
+}
+
+function endEnglishAssessment() {
+  englishProgress.assessment = makeEnglishAssessment();
+  resetEnglishScopeTransientState();
+  saveEnglishProgress();
+  renderEnglishRecognition();
+  return true;
 }
 
 function getEnglishWordWeight(word, progress, recentlyShownIds) {
@@ -7032,21 +7290,24 @@ function getEnglishWordWeight(word, progress, recentlyShownIds) {
 function renderEnglishRecognition() {
   const grid = $("#englishWordGrid");
   if (!grid) return;
+  const assessment = englishProgress.assessment?.active ? englishProgress.assessment : null;
   if (getEnglishScopes().some((scope) => ["review", "recent_unknown", "recent_unsure"].includes(scope))) {
     const settingsPanel = $("#englishSettingsPanel");
     if (settingsPanel) settingsPanel.hidden = false;
   }
   const pageTitle = $("#englishPageTitle");
-  if (pageTitle) pageTitle.textContent = getEnglishScopes().length === 1 && getEnglishScopes()[0] === "wordbook" ? "生词本" : "单词认读";
+  if (pageTitle) pageTitle.textContent = assessment ? "摸底测试" : getEnglishScopes().length === 1 && getEnglishScopes()[0] === "wordbook" ? "生词本" : "单词认读";
   const sorted = getWeightedEnglishScopeItems();
   const pageSize = getEnglishPageSize();
   const totalPages = Math.max(1, Math.ceil(sorted.length / pageSize));
   if (englishPage >= totalPages) englishPage = 0;
   englishVisibleWords = sorted.slice(englishPage * pageSize, englishPage * pageSize + pageSize);
-  $("#englishSetTitle").textContent = `第 ${englishPage + 1} 组`;
-  $("#englishSetMeta").textContent = `当前 ${sorted.length} 词 · 总词库 ${englishLibrary.length} 词 · 每组 ${pageSize} 个`;
+  $("#englishSetTitle").textContent = `${assessment ? "摸底测试 · " : ""}第 ${englishPage + 1} 组`;
+  $("#englishSetMeta").textContent = assessment
+    ? `剩余 ${sorted.length} / ${assessment.initialCount} 词 · 已完成 ${assessment.answeredCount} 词 · 每组 ${pageSize} 个`
+    : `当前 ${sorted.length} 词 · 总词库 ${englishLibrary.length} 词 · 每组 ${pageSize} 个`;
   if (!englishVisibleWords.length) {
-    grid.innerHTML = `<article class="english-word-card empty-card">当前筛选范围没有已导入单词</article>`;
+    grid.innerHTML = `<article class="english-word-card empty-card">${assessment ? "本轮单词已全部测试。再次点击“摸底测试”结束本轮。" : "当前筛选范围没有已导入单词"}</article>`;
   } else {
     grid.innerHTML = englishVisibleWords.map((word, index) => renderEnglishWordCard(word, index)).join("");
   }
@@ -7055,6 +7316,7 @@ function renderEnglishRecognition() {
 }
 
 function getWeightedEnglishScopeItems() {
+  if (englishProgress.assessment?.active) return getEnglishScopeItems();
   return getEnglishScopeItems().map((word) => ({
     word,
     weight: getEnglishWordWeight(word, getEnglishProgressForWord(word.id), englishProgress.recentlyShownIds || [])
@@ -7070,20 +7332,24 @@ function getEnglishTotalPages() {
 }
 
 function openEnglishWordbook(scope = "wordbook") {
-  const requestedScope = String(scope || "wordbook");
-  const validScope = getEnglishScopeOptions().some((option) => option.id === requestedScope) ? requestedScope : "wordbook";
-  englishProgress.settings.scopes = [validScope];
-  resetEnglishScopeTransientState();
-  saveEnglishProgress();
+  if (!englishProgress.assessment?.active) {
+    const requestedScope = String(scope || "wordbook");
+    const validScope = getEnglishScopeOptions().some((option) => option.id === requestedScope) ? requestedScope : "wordbook";
+    englishProgress.settings.scopes = [validScope];
+    resetEnglishScopeTransientState();
+    saveEnglishProgress();
+  }
   showView("word-recognition");
   renderEnglishSettings();
   return true;
 }
 
 function openEnglishRecognition() {
-  englishProgress.settings.scopes = ["all"];
-  resetEnglishScopeTransientState();
-  saveEnglishProgress();
+  if (!englishProgress.assessment?.active) {
+    englishProgress.settings.scopes = ["all"];
+    resetEnglishScopeTransientState();
+    saveEnglishProgress();
+  }
   refreshEnglishScopeOptions();
   showView("word-recognition");
   return true;
@@ -7154,6 +7420,22 @@ function recordEnglishResult(word, result, cardIndex = -1) {
   updateRecognitionProgress(englishProgress.words, word.id, result);
   englishProgress.recentlyShownIds = pushRecent(englishProgress.recentlyShownIds, word.id);
   updateEnglishDailyStats(result);
+  if (englishProgress.assessment?.active) {
+    const assessment = englishProgress.assessment;
+    assessment.remainingIds = (assessment.remainingIds || []).filter((id) => id !== word.id);
+    assessment.answeredCount = Math.max(0, assessment.initialCount - assessment.remainingIds.length);
+    if ("speechSynthesis" in window) speechSynthesis.cancel();
+    clearEnglishCardTransientState(word.id);
+    resetEnglishExamplePanel();
+    selectedEnglishCardId = "";
+    currentEnglishWord = null;
+    saveEnglishProgress();
+    renderEnglishRecognition();
+    window.setTimeout(() => {
+      englishActionLocked = false;
+    }, 80);
+    return;
+  }
   saveEnglishProgress();
   replaceSingleEnglishCard(cardIndex, word);
   window.setTimeout(() => {
@@ -7261,12 +7543,13 @@ function renderEnglishStats() {
   const scoped = getEnglishScopeItems();
   const scopedProgress = scoped.map((word) => getEnglishProgressForWord(word.id));
   const today = englishProgress.dailyStats?.[todayKey()] || {};
+  const assessmentActive = Boolean(englishProgress.assessment?.active);
   const seen = scopedProgress.filter((progress) => progress.seenCount > 0).length;
   const stable = scopedProgress.filter(isStablyMastered).length;
   const review = scopedProgress.filter(needsEnglishReview).length;
   $("#englishStats").innerHTML = [
     ["今日已练", today.practicedCount || 0, "Today"],
-    ["词库总数", scoped.length, "Total"],
+    [assessmentActive ? "测试剩余" : "词库总数", scoped.length, assessmentActive ? "Remaining" : "Total"],
     ["已见过", seen, "Seen"],
     ["稳定掌握", stable, "Stable"],
     ["重点复习", review, "Review"]
@@ -7286,6 +7569,8 @@ function needsEnglishReview(progress) {
 function renderEnglishSettings() {
   if (!$("#englishSettingsPanel")) return;
   refreshEnglishScopeOptions();
+  refreshEnglishWordbookSourceOptions();
+  refreshEnglishAssessmentControls();
   $("#englishVoiceSelect").value = englishProgress.settings?.voiceLang || "en-US";
   const collections = getEnglishReviewCollections();
   const review = collections.review.slice(0, 16);
@@ -7296,6 +7581,34 @@ function renderEnglishSettings() {
     ${renderEnglishWordList("最近错误 / Unknown", recentUnknown)}
     ${renderEnglishWordList("最近模糊 / Unsure", recentUnsure)}
   `;
+}
+
+function refreshEnglishAssessmentControls() {
+  const button = $("#englishAssessmentBtn");
+  const meta = $("#englishAssessmentMeta");
+  const active = Boolean(englishProgress.assessment?.active);
+  const assessment = active ? englishProgress.assessment : null;
+  if (button) {
+    button.setAttribute("aria-pressed", String(active));
+    button.setAttribute("aria-label", active ? "结束摸底测试" : "开始摸底测试");
+    button.title = active ? "再次点击结束本轮摸底测试" : "按当前勾选词库开始摸底测试";
+  }
+  if (meta) {
+    meta.textContent = active
+      ? assessment.remainingIds.length
+        ? `已完成 ${assessment.answeredCount} / ${assessment.initialCount}，剩余 ${assessment.remainingIds.length}`
+        : `本轮 ${assessment.initialCount} 个词已全部完成，再次点击结束`
+      : "按当前勾选词库生成一次性测试";
+  }
+  [$("#englishScopeTrigger"), $("#englishWordbookSourceTrigger")].forEach((trigger) => {
+    if (!trigger) return;
+    trigger.disabled = active;
+    trigger.setAttribute("aria-disabled", String(active));
+  });
+  if (active) {
+    closeEnglishScopeMenu();
+    closeEnglishWordbookSourceMenu();
+  }
 }
 
 function getEnglishWordsByProgress(predicate) {
@@ -8472,6 +8785,7 @@ function validateEnglishWordRecognitionImport(input) {
   const sourceLabel = sourceOk ? normalizeImportText(source.source.label, "source.label", errors, 80) : "";
   if (sourceId && !/^[a-z0-9][a-z0-9_-]{1,63}$/.test(sourceId)) errors.push("source.id 必须是小写机器 ID。");
   if (sourceKind && !["story", "library"].includes(sourceKind)) errors.push("source.kind 只能是 story 或 library。");
+  if (sourceId === "xueersi_library" && sourceKind !== "library") errors.push("学而思词库的 source.kind 必须是 library。");
   if (sourceId && isEnglishCourseContextSourceId(sourceId)) errors.push("source.id 不能使用课程、today_pack 或 daily_pack 来源。");
   if (sourceId && /^(?:story_|beijing_|grade_one_core|historical_age5_6_pdf)/.test(sourceId)) errors.push("source.id 不能冒充内建 Story 或词库来源。");
 
